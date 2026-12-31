@@ -1,0 +1,48 @@
+"""Add the integration from the UI; file size and count under Configure."""
+
+from __future__ import annotations
+
+import voluptuous as vol
+from homeassistant.config_entries import ConfigFlow, OptionsFlow
+from homeassistant.core import callback
+
+from .const import (
+    CONF_FILE_MB,
+    CONF_OLD_FILES,
+    DEFAULT_FILE_MB,
+    DEFAULT_OLD_FILES,
+    DOMAIN,
+    NAME,
+)
+
+
+class PyplejdBleLogConfigFlow(ConfigFlow, domain=DOMAIN):
+    VERSION = 1
+
+    async def async_step_user(self, user_input=None):
+        if user_input is not None:
+            return self.async_create_entry(title=NAME, data={})
+        return self.async_show_form(step_id="user")
+
+    @staticmethod
+    @callback
+    def async_get_options_flow(config_entry):
+        return PyplejdBleLogOptionsFlow()
+
+
+class PyplejdBleLogOptionsFlow(OptionsFlow):
+    async def async_step_init(self, user_input=None):
+        if user_input is not None:
+            return self.async_create_entry(data=user_input)
+        options = self.config_entry.options
+        schema = vol.Schema(
+            {
+                vol.Required(CONF_FILE_MB, default=options.get(CONF_FILE_MB, DEFAULT_FILE_MB)): vol.All(
+                    vol.Coerce(int), vol.Range(min=1, max=100)
+                ),
+                vol.Required(CONF_OLD_FILES, default=options.get(CONF_OLD_FILES, DEFAULT_OLD_FILES)): vol.All(
+                    vol.Coerce(int), vol.Range(min=1, max=20)
+                ),
+            }
+        )
+        return self.async_show_form(step_id="init", data_schema=schema)
