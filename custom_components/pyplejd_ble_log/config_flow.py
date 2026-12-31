@@ -1,13 +1,15 @@
-"""Add the integration from the UI; file size and count under Configure."""
+"""Add the integration from the UI; logging on/off, file size and count under Configure."""
 
 from __future__ import annotations
 
 import voluptuous as vol
 from homeassistant.config_entries import ConfigFlow, OptionsFlow
 from homeassistant.core import callback
+from homeassistant.helpers import entity_registry as er
 
 from .const import (
     CONF_FILE_MB,
+    CONF_LOGGING,
     CONF_OLD_FILES,
     DEFAULT_FILE_MB,
     DEFAULT_OLD_FILES,
@@ -32,11 +34,20 @@ class PyplejdBleLogConfigFlow(ConfigFlow, domain=DOMAIN):
 
 class PyplejdBleLogOptionsFlow(OptionsFlow):
     async def async_step_init(self, user_input=None):
+        # On/off is the switch entity's position, not a stored option, so that the two can never disagree.
+        switch = er.async_get(self.hass).async_get_entity_id("switch", DOMAIN, f"{DOMAIN}_logging")
+        state = self.hass.states.get(switch) if switch else None
         if user_input is not None:
+            logging_on = user_input.pop(CONF_LOGGING, None)
+            if state is not None and logging_on is not None and logging_on != (state.state == "on"):
+                service = "turn_on" if logging_on else "turn_off"
+                await self.hass.services.async_call("switch", service, {"entity_id": switch}, blocking=True)
             return self.async_create_entry(data=user_input)
         options = self.config_entry.options
+        on_off = {vol.Required(CONF_LOGGING, default=state.state == "on"): bool} if state else {}
         schema = vol.Schema(
             {
+                **on_off,
                 vol.Required(CONF_FILE_MB, default=options.get(CONF_FILE_MB, DEFAULT_FILE_MB)): vol.All(
                     vol.Coerce(int), vol.Range(min=1, max=100)
                 ),

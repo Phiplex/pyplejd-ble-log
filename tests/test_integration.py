@@ -6,7 +6,7 @@ from pathlib import Path
 from homeassistant.core import State
 from pytest_homeassistant_custom_component.common import MockConfigEntry, mock_restore_cache
 
-from custom_components.pyplejd_ble_log.const import CONF_FILE_MB, CONF_OLD_FILES, DOMAIN, FILE_NAME
+from custom_components.pyplejd_ble_log.const import CONF_FILE_MB, CONF_LOGGING, CONF_OLD_FILES, DOMAIN, FILE_NAME
 
 SWITCH = "switch.pyplejd_ble_logging"
 
@@ -78,4 +78,27 @@ async def test_off_is_remembered(hass):
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
     assert hass.states.get(SWITCH).state == "off"
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_on_off_in_configure(hass):
+    entry = MockConfigEntry(domain=DOMAIN, options={CONF_FILE_MB: 5, CONF_OLD_FILES: 5})
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    async def configure(on, size):
+        form = await hass.config_entries.options.async_init(entry.entry_id)
+        default = next(k.default() for k in form["data_schema"].schema if k == CONF_LOGGING)
+        await hass.config_entries.options.async_configure(
+            form["flow_id"], {CONF_LOGGING: on, CONF_FILE_MB: size, CONF_OLD_FILES: 5}
+        )
+        await hass.async_block_till_done()
+        assert hass.states.get(SWITCH).state == ("on" if on else "off")
+        assert entry.options == {CONF_FILE_MB: size, CONF_OLD_FILES: 5}
+        return default
+
+    assert await configure(False, 5) is True
+    assert await configure(True, 5) is False
+    assert await configure(False, 7) is True  # together with a size change, which reloads
     assert await hass.config_entries.async_unload(entry.entry_id)
