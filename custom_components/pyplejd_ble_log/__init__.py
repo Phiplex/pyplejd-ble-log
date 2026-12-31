@@ -7,6 +7,7 @@ from homeassistant.const import EVENT_HOMEASSISTANT_STOP, Platform
 from homeassistant.core import HomeAssistant
 
 from .const import (
+    CONF_ADDRESSES,
     CONF_FILE_MB,
     CONF_OLD_FILES,
     CONF_ONLY_UNKNOWN,
@@ -25,6 +26,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         int(entry.options.get(CONF_FILE_MB, DEFAULT_FILE_MB)) * 1_000_000,
         int(entry.options.get(CONF_OLD_FILES, DEFAULT_OLD_FILES)),
         entry.options.get(CONF_ONLY_UNKNOWN, False),
+        entry.options.get(CONF_ADDRESSES, ""),
     )
     entry.runtime_data = recorder
 

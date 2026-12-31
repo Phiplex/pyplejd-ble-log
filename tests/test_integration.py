@@ -6,7 +6,7 @@ from pathlib import Path
 from homeassistant.core import State
 from pytest_homeassistant_custom_component.common import MockConfigEntry, mock_restore_cache
 
-from custom_components.pyplejd_ble_log.const import CONF_FILE_MB, CONF_LOGGING, CONF_OLD_FILES, CONF_ONLY_UNKNOWN, DOMAIN, FILE_NAME
+from custom_components.pyplejd_ble_log.const import CONF_FILE_MB, CONF_ADDRESSES, CONF_LOGGING, CONF_OLD_FILES, CONF_ONLY_UNKNOWN, DOMAIN, FILE_NAME
 
 SWITCH = "switch.pyplejd_ble_logging"
 
@@ -111,7 +111,7 @@ async def test_only_unknown(hass):
     await hass.async_block_till_done()
     form = await hass.config_entries.options.async_init(entry.entry_id)
     await hass.config_entries.options.async_configure(
-        form["flow_id"], {CONF_LOGGING: True, CONF_ONLY_UNKNOWN: True, CONF_FILE_MB: 5, CONF_OLD_FILES: 5}
+        form["flow_id"], {CONF_LOGGING: True, CONF_ONLY_UNKNOWN: True, CONF_ADDRESSES: "186", CONF_FILE_MB: 5, CONF_OLD_FILES: 5}
     )
     await hass.async_block_till_done()
     path = Path(hass.config.path(FILE_NAME))
@@ -123,6 +123,7 @@ async def test_only_unknown(hass):
     say("pyplejd.ble.device.all", "RECEIVE: lastdata 010110001b06cb356b01 - 1 16 27 b'x'")
     say("pyplejd.ble.device.all", "RECEIVE: Unknown command received: 27")
     say("pyplejd.ble.device.all", "RECEIVE: lastdata b9011004ff0102 - 185 16 1279 b'x'")
+    say("pyplejd.ble.device.all", "RECEIVE: lastdata ba01100420ff - 186 16 1056 b'x'")
     say("pyplejd.ble.device.all", "RECEIVE 78: BUTTON addr=78 button=0 action='press'")
     say("pyplejd.ble", "Write: ('a',)")
     say("pyplejd.ble.connection", "lost it", logging.WARNING)
@@ -131,6 +132,7 @@ async def test_only_unknown(hass):
     lines = [line[24:] for line in path.read_text()[start:].splitlines()]
     assert lines == [
         "RECEIVE: lastdata b9011004ff0102 - 185 16 1279 b'x'",
+        "RECEIVE: lastdata ba01100420ff - 186 16 1056 b'x'",
         "lost it",
         "--- logging stopped ---",
     ], lines

@@ -12,7 +12,7 @@
     "step": {
       "init": {
         "title": "Logging",
-        "data": { "logging": "Logging on", "only_unknown": "Log only unknown messages", "file_mb": "Size of one file (MB)", "old_files": "Number of older files to keep" }
+        "data": { "logging": "Logging on", "only_unknown": "Log only unknown messages", "addresses": "Also log everything from these addresses", "file_mb": "Size of one file (MB)", "old_files": "Number of older files to keep" }
       }
     }
   }

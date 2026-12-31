@@ -8,6 +8,7 @@ from homeassistant.core import callback
 from homeassistant.helpers import entity_registry as er
 
 from .const import (
+    CONF_ADDRESSES,
     CONF_FILE_MB,
     CONF_LOGGING,
     CONF_OLD_FILES,
@@ -50,6 +51,10 @@ class PyplejdBleLogOptionsFlow(OptionsFlow):
             {
                 **on_off,
                 vol.Required(CONF_ONLY_UNKNOWN, default=options.get(CONF_ONLY_UNKNOWN, False)): bool,
+                # a suggested value, not a default, so that the field can be emptied again
+                vol.Optional(
+                    CONF_ADDRESSES, description={"suggested_value": options.get(CONF_ADDRESSES, "")}
+                ): str,
                 vol.Required(CONF_FILE_MB, default=options.get(CONF_FILE_MB, DEFAULT_FILE_MB)): vol.All(
                     vol.Coerce(int), vol.Range(min=1, max=100)
                 ),

@@ -23,6 +23,9 @@ No line in `configuration.yaml` and no debug setting is needed.
 - **Log only unknown messages** (under **Configure**): keeps only received messages whose command number is
   neither named in pyplejd nor the clock (`001b`), one line each, plus warnings. A known command with contents
   that are not decoded yet (for example in a sensor report, `0420`) is not kept.
+- **Also log everything from these addresses** (under **Configure**, for example `185, 186`): with "only unknown"
+  on, keeps every message from these mesh addresses too. Use it for devices pyplejd cannot read yet, whose
+  messages use a known command number.
 - **File**: `/config/pyplejd_ble.log`, with older ones `pyplejd_ble.log.1`, `.2` and so on.
 - **Size**: 5 MB per file and 5 older files by default (about 30 MB). The oldest is deleted when a new one starts.
   Change it with **Configure** on the integration.

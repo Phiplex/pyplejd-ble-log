@@ -8,6 +8,7 @@ from __future__ import annotations
 import logging
 import queue
 import re
+from functools import partial
 from logging.handlers import QueueHandler, QueueListener, RotatingFileHandler
 
 SOURCE = "pyplejd.ble"
@@ -36,7 +37,7 @@ _KNOWN_COMMANDS = frozenset(
     }
 )
 # pyplejd writes one such line for every message received: "... lastdata <bytes> - <address> <type> <command> ..."
-_RECEIVED = re.compile(r"^RECEIVE: lastdata [0-9a-f]+ - \d+ \d+ (\d+) ")
+_RECEIVED = re.compile(r"^RECEIVE: lastdata [0-9a-f]+ - (\d+) \d+ (\d+) ")
 
 
 class _WarningsToHa(logging.Handler):
@@ -55,19 +56,23 @@ def _wanted(record: logging.LogRecord) -> bool:
     return not str(record.msg).startswith(_NOISE)
 
 
-def _unknown(record: logging.LogRecord) -> bool:
+def _unknown(record: logging.LogRecord, addresses: frozenset[int] = frozenset()) -> bool:
     """For "only unknown messages". Warnings and this integration's own marks are kept too."""
     message = str(record.msg)
     if record.levelno >= logging.WARNING or message.startswith("---"):
         return True
     received = _RECEIVED.match(message)
-    return received is not None and int(received[1]) not in _KNOWN_COMMANDS
+    if received is None:
+        return False
+    address, command = int(received[1]), int(received[2])
+    return command not in _KNOWN_COMMANDS or address in addresses
 
 
 class Recorder:
-    def __init__(self, path: str, max_bytes: int, old_files: int, only_unknown: bool = False) -> None:
+    def __init__(self, path: str, max_bytes: int, old_files: int, only_unknown: bool = False, addresses: str = "") -> None:
         self.path = path
         self._only_unknown = only_unknown
+        self._addresses = frozenset(int(number) for number in re.findall(r"\d+", addresses))
         self._max_bytes = max_bytes
         self._old_files = old_files
         self._running: tuple | None = None
@@ -90,7 +95,7 @@ class Recorder:
         to_file = QueueHandler(records)
         to_file.addFilter(_wanted)
         if self._only_unknown:
-            to_file.addFilter(_unknown)
+            to_file.addFilter(partial(_unknown, addresses=self._addresses))
         warnings = _WarningsToHa()
 
         logger = logging.getLogger(SOURCE)
