@@ -36,7 +36,7 @@ The hex string is: address (2 characters), `01`, type (2), command (4), data.
 
 | Command | Meaning |
 |---|---|
-| `0016` | Button: input address, button, ..., `00` last means release (a short wired press has no such byte) |
+| `0016` | Button: input address, button, ..., state. Last byte `00` = release, otherwise press (wired: `01`) |
 | `0021` | Scene or schedule |
 | `0097` / `0098` | Output on/off, level |
 | `0420` | Sensor report |
