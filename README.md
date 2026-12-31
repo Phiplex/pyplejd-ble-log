@@ -20,6 +20,9 @@ No line in `configuration.yaml` and no debug setting is needed.
 - **Switch** `switch.pyplejd_ble_logging`: on writes to the file; off stops and restores pyplejd's normal logging.
   Files are kept, and the position is remembered after a restart.
 - The same on/off is under **Configure** on the integration (**Logging on**, then Submit).
+- **Log only unknown messages** (under **Configure**): keeps only what pyplejd reports as "Unknown command
+  received" (and the bytes), plus warnings. "Unknown" means the device at that address has no handling for it, so
+  some well-understood messages are included, such as the clock.
 - **File**: `/config/pyplejd_ble.log`, with older ones `pyplejd_ble.log.1`, `.2` and so on.
 - **Size**: 5 MB per file and 5 older files by default (about 30 MB). The oldest is deleted when a new one starts.
   Change it with **Configure** on the integration.

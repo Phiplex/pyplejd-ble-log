@@ -7,12 +7,16 @@ from __future__ import annotations
 
 import logging
 import queue
+import re
 from logging.handlers import QueueHandler, QueueListener, RotatingFileHandler
 
 SOURCE = "pyplejd.ble"
 
 # Very frequent lines that say nothing about what happened in the mesh.
 _NOISE = ("Saw device", "Writing to plejd mesh:", "Ping(", "Pong(")
+
+# pyplejd reports a message it does not handle on two lines: "Unknown command received: N", then the bytes.
+_UNKNOWN = re.compile(r"Unknown command received|^RECEIVE( \d+)?: {5}[0-9a-f]+$")
 
 
 class _WarningsToHa(logging.Handler):
@@ -31,9 +35,16 @@ def _wanted(record: logging.LogRecord) -> bool:
     return not str(record.msg).startswith(_NOISE)
 
 
+def _unknown(record: logging.LogRecord) -> bool:
+    """For "only unknown messages". Warnings and this integration's own marks are kept too."""
+    message = str(record.msg)
+    return record.levelno >= logging.WARNING or message.startswith("---") or bool(_UNKNOWN.search(message))
+
+
 class Recorder:
-    def __init__(self, path: str, max_bytes: int, old_files: int) -> None:
+    def __init__(self, path: str, max_bytes: int, old_files: int, only_unknown: bool = False) -> None:
         self.path = path
+        self._only_unknown = only_unknown
         self._max_bytes = max_bytes
         self._old_files = old_files
         self._running: tuple | None = None
@@ -55,11 +66,13 @@ class Recorder:
         listener.start()
         to_file = QueueHandler(records)
         to_file.addFilter(_wanted)
+        if self._only_unknown:
+            to_file.addFilter(_unknown)
         warnings = _WarningsToHa()
 
         logger = logging.getLogger(SOURCE)
         before = (logger.level, logger.propagate)
-        _mark(to_file, "logging started")
+        _mark(to_file, "logging started, unknown messages only" if self._only_unknown else "logging started")
         logger.addHandler(to_file)
         logger.addHandler(warnings)
         logger.setLevel(logging.DEBUG)

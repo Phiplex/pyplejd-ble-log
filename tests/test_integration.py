@@ -6,7 +6,7 @@ from pathlib import Path
 from homeassistant.core import State
 from pytest_homeassistant_custom_component.common import MockConfigEntry, mock_restore_cache
 
-from custom_components.pyplejd_ble_log.const import CONF_FILE_MB, CONF_LOGGING, CONF_OLD_FILES, DOMAIN, FILE_NAME
+from custom_components.pyplejd_ble_log.const import CONF_FILE_MB, CONF_LOGGING, CONF_OLD_FILES, CONF_ONLY_UNKNOWN, DOMAIN, FILE_NAME
 
 SWITCH = "switch.pyplejd_ble_logging"
 
@@ -31,7 +31,7 @@ async def test_config_flow(hass):
     options = await hass.config_entries.options.async_init(entry.entry_id)
     await hass.config_entries.options.async_configure(options["flow_id"], {CONF_FILE_MB: 2, CONF_OLD_FILES: 3})
     await hass.async_block_till_done()
-    assert entry.options == {CONF_FILE_MB: 2, CONF_OLD_FILES: 3}
+    assert entry.options == {CONF_FILE_MB: 2, CONF_OLD_FILES: 3, CONF_ONLY_UNKNOWN: False}
     assert hass.states.get(SWITCH).state == "on"
     assert await hass.config_entries.async_unload(entry.entry_id)
 
@@ -95,10 +95,46 @@ async def test_on_off_in_configure(hass):
         )
         await hass.async_block_till_done()
         assert hass.states.get(SWITCH).state == ("on" if on else "off")
-        assert entry.options == {CONF_FILE_MB: size, CONF_OLD_FILES: 5}
+        assert entry.options == {CONF_FILE_MB: size, CONF_OLD_FILES: 5, CONF_ONLY_UNKNOWN: False}
         return default
 
     assert await configure(False, 5) is True
     assert await configure(True, 5) is False
     assert await configure(False, 7) is True  # together with a size change, which reloads
     assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_only_unknown(hass):
+    entry = MockConfigEntry(domain=DOMAIN)
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    form = await hass.config_entries.options.async_init(entry.entry_id)
+    await hass.config_entries.options.async_configure(
+        form["flow_id"], {CONF_LOGGING: True, CONF_ONLY_UNKNOWN: True, CONF_FILE_MB: 5, CONF_OLD_FILES: 5}
+    )
+    await hass.async_block_till_done()
+    path = Path(hass.config.path(FILE_NAME))
+    start = len(path.read_text())
+
+    say("pyplejd.ble.device.all", "RECEIVE: lastdata a50110009800feff00 - 165 16 152")
+    say("pyplejd.ble.device.all", "RECEIVE 165: Unknown command received: 152")
+    say("pyplejd.ble.device.all", "RECEIVE 165:     a50110009800feff00")
+    say("pyplejd.ble.device.all", "RECEIVE: Unknown command received: 27")
+    say("pyplejd.ble.device.all", "RECEIVE:     010110001b06cb356b01")
+    say("pyplejd.ble.device.all", "RECEIVE 78: BUTTON addr=78 button=0 action='press'")
+    say("pyplejd.ble", "Write: ('a',)")
+    say("pyplejd.ble.connection", "lost it", logging.WARNING)
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+    lines = [line[24:] for line in path.read_text()[start:].splitlines()]
+    assert lines == [
+        "RECEIVE 165: Unknown command received: 152",
+        "RECEIVE 165:     a50110009800feff00",
+        "RECEIVE: Unknown command received: 27",
+        "RECEIVE:     010110001b06cb356b01",
+        "lost it",
+        "--- logging stopped ---",
+    ], lines
+    assert "logging started, unknown messages only" in path.read_text()
+    path.unlink()

@@ -9,6 +9,7 @@ from homeassistant.core import HomeAssistant
 from .const import (
     CONF_FILE_MB,
     CONF_OLD_FILES,
+    CONF_ONLY_UNKNOWN,
     DEFAULT_FILE_MB,
     DEFAULT_OLD_FILES,
     FILE_NAME,
@@ -23,6 +24,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         hass.config.path(FILE_NAME),
         int(entry.options.get(CONF_FILE_MB, DEFAULT_FILE_MB)) * 1_000_000,
         int(entry.options.get(CONF_OLD_FILES, DEFAULT_OLD_FILES)),
+        entry.options.get(CONF_ONLY_UNKNOWN, False),
     )
     entry.runtime_data = recorder
 

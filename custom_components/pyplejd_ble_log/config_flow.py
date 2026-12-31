@@ -11,6 +11,7 @@ from .const import (
     CONF_FILE_MB,
     CONF_LOGGING,
     CONF_OLD_FILES,
+    CONF_ONLY_UNKNOWN,
     DEFAULT_FILE_MB,
     DEFAULT_OLD_FILES,
     DOMAIN,
@@ -48,6 +49,7 @@ class PyplejdBleLogOptionsFlow(OptionsFlow):
         schema = vol.Schema(
             {
                 **on_off,
+                vol.Required(CONF_ONLY_UNKNOWN, default=options.get(CONF_ONLY_UNKNOWN, False)): bool,
                 vol.Required(CONF_FILE_MB, default=options.get(CONF_FILE_MB, DEFAULT_FILE_MB)): vol.All(
                     vol.Coerce(int), vol.Range(min=1, max=100)
                 ),
