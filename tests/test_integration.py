@@ -117,11 +117,12 @@ async def test_only_unknown(hass):
     path = Path(hass.config.path(FILE_NAME))
     start = len(path.read_text())
 
-    say("pyplejd.ble.device.all", "RECEIVE: lastdata a50110009800feff00 - 165 16 152")
+    say("pyplejd.ble.device.all", "RECEIVE: lastdata a50110009800feff00 - 165 16 152 b'x'")
     say("pyplejd.ble.device.all", "RECEIVE 165: Unknown command received: 152")
     say("pyplejd.ble.device.all", "RECEIVE 165:     a50110009800feff00")
+    say("pyplejd.ble.device.all", "RECEIVE: lastdata 010110001b06cb356b01 - 1 16 27 b'x'")
     say("pyplejd.ble.device.all", "RECEIVE: Unknown command received: 27")
-    say("pyplejd.ble.device.all", "RECEIVE:     010110001b06cb356b01")
+    say("pyplejd.ble.device.all", "RECEIVE: lastdata b9011004ff0102 - 185 16 1279 b'x'")
     say("pyplejd.ble.device.all", "RECEIVE 78: BUTTON addr=78 button=0 action='press'")
     say("pyplejd.ble", "Write: ('a',)")
     say("pyplejd.ble.connection", "lost it", logging.WARNING)
@@ -129,10 +130,7 @@ async def test_only_unknown(hass):
 
     lines = [line[24:] for line in path.read_text()[start:].splitlines()]
     assert lines == [
-        "RECEIVE 165: Unknown command received: 152",
-        "RECEIVE 165:     a50110009800feff00",
-        "RECEIVE: Unknown command received: 27",
-        "RECEIVE:     010110001b06cb356b01",
+        "RECEIVE: lastdata b9011004ff0102 - 185 16 1279 b'x'",
         "lost it",
         "--- logging stopped ---",
     ], lines

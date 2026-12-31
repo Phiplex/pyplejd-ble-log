@@ -15,8 +15,28 @@ SOURCE = "pyplejd.ble"
 # Very frequent lines that say nothing about what happened in the mesh.
 _NOISE = ("Saw device", "Writing to plejd mesh:", "Ping(", "Pong(")
 
-# pyplejd reports a message it does not handle on two lines: "Unknown command received: N", then the bytes.
-_UNKNOWN = re.compile(r"Unknown command received|^RECEIVE( \d+)?: {5}[0-9a-f]+$")
+# Command numbers that are understood: those pyplejd has a name for, plus the clock (0x001b), which pyplejd
+# sends but does not read back. A message with any other number is "unknown".
+_KNOWN_COMMANDS = frozenset(
+    {
+        0x0015,  # ask for buttons
+        0x0016,  # button
+        0x001B,  # clock
+        0x0021,  # scene
+        0x0097,  # output state
+        0x0098,  # output state and level
+        0x00C8,  # output state and level
+        0x0101,  # colour temperature
+        0x0420,  # sensor and output reports
+        0x0434,  # ambient light
+        0x045C,  # thermostat setpoint
+        0x045F,  # thermostat mode
+        0x0461,  # thermostat duty
+        0x047E,  # thermostat mode reset
+    }
+)
+# pyplejd writes one such line for every message received: "... lastdata <bytes> - <address> <type> <command> ..."
+_RECEIVED = re.compile(r"^RECEIVE: lastdata [0-9a-f]+ - \d+ \d+ (\d+) ")
 
 
 class _WarningsToHa(logging.Handler):
@@ -38,7 +58,10 @@ def _wanted(record: logging.LogRecord) -> bool:
 def _unknown(record: logging.LogRecord) -> bool:
     """For "only unknown messages". Warnings and this integration's own marks are kept too."""
     message = str(record.msg)
-    return record.levelno >= logging.WARNING or message.startswith("---") or bool(_UNKNOWN.search(message))
+    if record.levelno >= logging.WARNING or message.startswith("---"):
+        return True
+    received = _RECEIVED.match(message)
+    return received is not None and int(received[1]) not in _KNOWN_COMMANDS
 
 
 class Recorder:
