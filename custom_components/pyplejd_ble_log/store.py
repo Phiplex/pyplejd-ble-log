@@ -146,6 +146,7 @@ class Store:
         hidden: list[int] | None = None,
         changes: bool = False,
         known: list[int] | None = None,
+        commands: list[int] | None = None,
         scenes: dict[int, set[int]] | None = None,
         follow: float = 0,
         before: tuple[float, int] | None = None,
@@ -165,6 +166,9 @@ class Store:
             clause, values = _scene_clause(scenes, follow)
             where.append(clause)
             args.extend(values)
+        if commands is not None:
+            where.append(f"command IN ({','.join('?' * len(commands))})")
+            args.extend(commands)
         if hidden is not None:
             where.append(f"(command IS NULL OR command NOT IN ({','.join('?' * len(hidden))}))")
             args.extend(hidden)
@@ -194,6 +198,38 @@ class Store:
                 [r[0] for r in db.execute(f"SELECT DISTINCT {col} FROM log WHERE {col} IS NOT NULL ORDER BY {col}")]
                 for col in ("address", "command")
             )
+
+    def overview(self, start: float | None = None) -> tuple[list[tuple], list[tuple]]:
+        """Per message kind, and per kind and address: rows, different contents and last time. Received and sent only.
+
+        "Contents" is the message without its address: type, command and data (hex from the 5th character).
+        """
+        where, args = "kind IN ('rx', 'tx') AND command IS NOT NULL", []
+        if start is not None:
+            where += " AND ts >= ?"
+            args.append(start)
+        figures = "COUNT(*), COUNT(DISTINCT substr(hex, 5)), MAX(ts)"
+        with closing(self._open()) as db:
+            return (
+                db.execute(f"SELECT command, {figures} FROM log WHERE {where} GROUP BY command", args).fetchall(),
+                db.execute(
+                    f"SELECT command, address, {figures} FROM log WHERE {where} GROUP BY command, address", args
+                ).fetchall(),
+            )
+
+    def variants(self, command: int, address: int, start: float | None = None, limit: int = 20) -> list[Stored]:
+        """The latest different contents of one message kind from one address, oldest first."""
+        where, args = "kind IN ('rx', 'tx') AND command = ? AND address = ?", [command, address]
+        if start is not None:
+            where += " AND ts >= ?"
+            args.append(start)
+        with closing(self._open()) as db:
+            # with MAX(), SQLite takes the other columns from the row that has it: the latest of each contents
+            found = db.execute(
+                f"SELECT id, MAX(ts) AS latest, kind, hex, address, command, text FROM log WHERE {where}"
+                " GROUP BY substr(hex, 5) ORDER BY latest DESC LIMIT ?", [*args, limit]
+            ).fetchall()
+        return [Stored(*row) for row in reversed(found)]
 
     def delete_note(self, row_id: int) -> None:
         with closing(self._open()) as db, db:

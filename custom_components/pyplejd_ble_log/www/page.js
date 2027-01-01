@@ -11,7 +11,9 @@ const TAGS = { 0x0015: ["ask buttons", "#6d4c41"], 0x0016: ["button", "#c62828"]
 // the filters are remembered in this browser
 const SAVED = "pyplejd_ble_log.filters";
 const DEFAULTS = () => ({ kinds: KINDS.filter((k) => k[2]).map((k) => k[0]), addresses: [], hidden: [], scenes: [],
-  follow: false, unknown: false, changes: false, search: "", from: "", to: "", fold: true, live: true, paused: null });
+  follow: false, unknown: false, changes: false, search: "", from: "", to: "", fold: true, live: true, paused: null, range: "all" });
+const RANGES = [["hour", "Last hour"], ["today", "Today"], ["all", "Everything kept"]];
+const MOST = 20; // messages in one comparison
 
 function savedFilters() {
   const filters = DEFAULTS();
@@ -70,6 +72,25 @@ input.kind:checked{background:var(--c) url("data:image/svg+xml,%3Csvg xmlns='htt
 pre{margin:2px 0 8px;padding:10px;border-radius:8px;background:var(--secondary-background-color,#eef);
   font:13px/1.45 ui-monospace,Menlo,monospace;overflow-x:auto;font-variant-ligatures:none;font-feature-settings:'calt' 0}
 [hidden]{display:none!important}
+button.on{background:var(--primary-color,#03a9f4);color:var(--text-primary-color,#fff);border-color:transparent}
+button:disabled{opacity:.5;cursor:default}
+table{border-collapse:collapse;width:100%}
+th,td{text-align:left;padding:6px 5px;border-top:1px solid var(--divider-color,#eee);vertical-align:top}
+th{font-weight:500;border-top:0}
+td.n,th.n{text-align:right;font-variant-numeric:tabular-nums}
+tr.tap{cursor:pointer}
+tr.unknown td:first-child{font-weight:600}
+tr.device{background:var(--secondary-background-color,#f1f1f5)}
+tr.device td:first-child{padding-left:22px}
+.scroll{overflow-x:auto}
+table.bytes{width:auto;font:13px/1.4 ui-monospace,Menlo,monospace;font-variant-ligatures:none;font-feature-settings:'calt' 0}
+table.bytes th,table.bytes td{padding:4px 3px;border-top:0;white-space:nowrap;text-align:center}
+table.bytes th:first-child,table.bytes td:first-child{text-align:left;padding-right:10px}
+td.diff{background:#ffd54f;color:#000;font-weight:700;border-radius:4px}
+.pickbar{position:sticky;top:0;z-index:4}
+.row.chosen{background:rgba(3,169,244,.18)}
+@media (max-width:600px){table:not(.bytes){font-size:13px}table:not(.bytes) th,table:not(.bytes) td{padding:6px 2px}
+  tr.device td:first-child{padding-left:8px}}
 .tools{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 8px}
 .muted{color:var(--secondary-text-color,#666)}
 .error{color:var(--error-color,#c62828)}
@@ -118,7 +139,10 @@ class PyplejdBleLogPage extends HTMLElement {
     this._more = null;
     this._searched = null; // how far back a search got, when it stopped before filling the list
     this._open = null;
-    this._view = null; // the time around one note, in place of what the filters give
+    this._view = null; // the time around one note, or one device's messages, in place of what the filters give
+    this._screen = "messages"; // or "overview" or "compare"
+    this._chosen = null; // while messages are picked for a comparison: id -> message
+    this._expanded = new Set(); // message kinds opened in the overview
     this._filters = savedFilters();
     this._request = 0;
     this._ticks = 0;
@@ -138,8 +162,9 @@ class PyplejdBleLogPage extends HTMLElement {
       // not while reading a row or older rows: the list would move under the finger
       const f = this._filters; // a search looks through many rows, so it is not repeated by itself
       const view = this._view; // the time after a note fills up while it is watched
-      const grows = view ? Date.now() / 1000 < view.end + 5 : f.live && !f.search && !f.unknown && !this._older && !f.to;
-      if (grows && this._open === null && !document.hidden) this._load(true);
+      const grows = view ? !view.commands && Date.now() / 1000 < view.end + 5
+        : f.live && !f.search && !f.unknown && !this._older && !f.to;
+      if (grows && this._screen === "messages" && !this._chosen && this._open === null && !document.hidden) this._load(true);
       // new addresses and message kinds, but not while a list is being picked from
       if (++this._ticks % 20 === 0 && !this._picks.some((p) => p.node.open)) this._seen();
     }, 3000);
@@ -152,6 +177,10 @@ class PyplejdBleLogPage extends HTMLElement {
   _query() {
     // Around a note the filters are set aside, not changed: "Back" brings them back as they were.
     const view = this._view;
+    if (view?.commands) { // from the overview: one device and one message kind
+      return { kinds: ["rx", "tx"], addresses: view.addresses, commands: view.commands, hidden: [], scenes: [], follow: false,
+        unknown: false, changes: false, search: "", start: view.start };
+    }
     if (view) {
       return { kinds: ["rx", "tx", "note", "mark"], addresses: [], hidden: [], scenes: [], follow: false, unknown: false,
         changes: true, search: "", start: new Date(view.start * 1000).toISOString(), end: new Date(view.end * 1000).toISOString() };
@@ -176,7 +205,7 @@ class PyplejdBleLogPage extends HTMLElement {
 
   _build() {
     const f = this._filters;
-    const change = (apply) => (ev) => { apply(ev.target); this._view = null; this._open = null; this._older = false; this._load(); };
+    const change = (apply) => (ev) => { apply(ev.target); this._view = null; this._export.hidden = false; this._open = null; this._older = false; this._load(); };
     this._menu = el("ha-menu-button", { hass: this._hass, narrow: this._narrow });
     this._seenLists = { addresses: [], commands: [], scenes: [] };
     this._picks = [
@@ -211,12 +240,21 @@ class PyplejdBleLogPage extends HTMLElement {
     this._status = el("div", { className: "muted" });
     this._viewText = el("div");
     this._viewBar = el("div", { className: "card", hidden: true }, this._viewText,
-      el("div", { className: "line" }, el("button", { className: "main", onclick: () => this._show(null) }, "Back")));
+      el("div", { className: "line" }, el("button", { className: "main", onclick: () => {
+        const toOverview = Boolean(this._view?.commands);
+        this._show(null);
+        if (toOverview) this._go("overview");
+      } }, "Back")));
     this._list = el("div", { className: "card" });
     this._older_button = el("button", { onclick: () => this._loadOlder() }, "Load older");
-    this.shadowRoot.append(el("style", { textContent: CSS }), el("div", { className: "wrap" },
-      el("header", {}, this._menu, el("h1", {}, "Plejd BLE log"),
-        el("button", { className: "main", onclick: () => this._mark() }, "Mark now")),
+    this._tabs = [["messages", "Messages"], ["overview", "Overview"]].map(([screen, label]) =>
+      el("button", { onclick: () => this._go(screen) }, label));
+    this._compareButton = el("button", { onclick: () => this._choose(this._chosen ? null : new Map()) }, "Compare…");
+    this._pickText = el("span");
+    this._pickGo = el("button", { className: "main", onclick: () => this._compare([...this._chosen.values()], "messages") }, "Show");
+    this._pickBar = el("div", { className: "card line pickbar", hidden: true }, this._pickText, this._pickGo,
+      el("button", { onclick: () => this._choose(null) }, "Cancel"));
+    this._messages = el("div", {},
       el("div", { className: "card line" },
         ...KINDS.map(([kind, label, , color]) => {
           const node = check(label, f.kinds.includes(kind), change((t) => {
@@ -241,8 +279,153 @@ class PyplejdBleLogPage extends HTMLElement {
         this._pausedText),
       el("div", { className: "card line" }, el("label", {}, "From", this._from), el("label", {}, "To", this._to),
         el("button", { onclick: () => { f.from = f.to = this._from.value = this._to.value = ""; this._view = null; this._older = false; this._load(); this._count(); } }, "Clear")),
-      this._export, this._status, this._viewBar, this._list, this._older_button));
+      this._export, el("div", { className: "tools", style: "margin:10px 0 0" }, this._compareButton),
+      this._viewBar, this._pickBar, this._list, this._older_button);
+
+    this._range = el("select", { onchange: (ev) => { f.range = ev.target.value; this._save(); this._overview(); } },
+      ...RANGES.map(([value, label]) => el("option", { value }, label)));
+    this._range.value = f.range;
+    this._overList = el("div", { className: "card scroll" });
+    this._over = el("div", { hidden: true },
+      el("div", { className: "card line" }, el("label", {}, "Time", this._range),
+        el("button", { onclick: () => this._overview() }, "Refresh"),
+        el("span", { className: "muted" }, "Received and sent messages. Tap a kind to see its devices.")),
+      this._overList);
+    this._compared = el("div", { hidden: true });
+
+    this.shadowRoot.append(el("style", { textContent: CSS }), el("div", { className: "wrap" },
+      el("header", {}, this._menu, el("h1", {}, "Plejd BLE log"), ...this._tabs,
+        el("button", { className: "main", onclick: () => this._mark() }, "Mark now")),
+      this._status, this._messages, this._over, this._compared));
+    this._go("messages");
     this._save();
+  }
+
+  _go(screen) {
+    this._screen = screen;
+    this._messages.hidden = screen !== "messages";
+    this._over.hidden = screen !== "overview";
+    this._compared.hidden = screen !== "compare";
+    this._tabs.forEach((tab, i) => { tab.className = ["messages", "overview"][i] === screen ? "on" : ""; });
+    if (screen === "overview") this._overview();
+  }
+
+  // The start of the overview's time choice, or nothing for everything that is kept.
+  _since() {
+    const range = this._filters.range, now = new Date();
+    if (range === "hour") return new Date(now.getTime() - 3600000).toISOString();
+    if (range === "today") return new Date(now.getFullYear(), now.getMonth(), now.getDate()).toISOString();
+    return undefined;
+  }
+
+  async _overview() {
+    try {
+      this._kinds = (await this._ws("overview", { start: this._since() })).kinds;
+      this._status.textContent = "";
+      this._renderOverview();
+    } catch (err) { this._fail(err); }
+  }
+
+  _renderOverview() {
+    const when = (ts) => { const d = new Date(ts * 1000); return day(d) === day(new Date()) ? clock(d) : `${day(d).slice(5)} ${clock(d)}`; };
+    const num = (value) => el("td", { className: "n" }, String(value));
+    const head = el("tr", {}, ...["Message kind", "Count", "Different", "Devices", "Last seen"].map((label, i) =>
+      el("th", { className: i && i < 4 ? "n" : "" }, label)));
+    const rows = [head];
+    for (const kind of this._kinds) {
+      const open = this._expanded.has(kind.command);
+      rows.push(el("tr", { className: `kind tap${kind.unknown ? " unknown" : ""}`, onclick: () => {
+        if (open) this._expanded.delete(kind.command); else this._expanded.add(kind.command);
+        this._renderOverview();
+      } }, el("td", {}, this._tag(kind.command), kind.name), num(kind.count), num(kind.different), num(kind.devices.length),
+        el("td", {}, when(kind.last))));
+      if (!open) continue;
+      for (const device of kind.devices) {
+        const title = `${device.address}: ${device.name}`;
+        rows.push(el("tr", { className: "device" },
+          el("td", {}, title, el("div", { className: "tools", style: "margin:6px 0 0" },
+            el("button", { onclick: () => this._messagesOf(kind, device) }, "Messages"),
+            el("button", { disabled: device.different < 2, onclick: () => this._compareLatest(kind, device) }, "Compare"))),
+          num(device.count), num(device.different), el("td"), el("td", {}, when(device.last))));
+      }
+    }
+    this._overList.replaceChildren(this._kinds.length ? el("table", {}, ...rows)
+      : el("div", { className: "muted" }, "No messages in this time."));
+  }
+
+  _messagesOf(kind, device) {
+    this._choose(null);
+    this._go("messages");
+    this._show({ title: `${this._label(kind.command)} messages from`, text: `${device.address}: ${device.name}`,
+      addresses: [device.address], commands: [kind.command], start: this._since() });
+  }
+
+  async _compareLatest(kind, device) {
+    try {
+      const { items } = await this._ws("variants", { command: kind.command, address: device.address, start: this._since() });
+      this._compare(items, "overview");
+    } catch (err) { this._fail(err); }
+  }
+
+  _label(command) { return tag(command)[0]; }
+
+  // Picking messages for a comparison: null ends it.
+  _choose(chosen) {
+    this._chosen = chosen;
+    this._open = null;
+    this._picking();
+    this._render();
+  }
+
+  _picking() {
+    const count = this._chosen?.size ?? 0;
+    this._pickBar.hidden = !this._chosen;
+    this._compareButton.className = this._chosen ? "on" : "";
+    this._pickText.textContent = `Tap 2 to ${MOST} messages to compare. ${count} chosen.`;
+    this._pickGo.disabled = count < 2;
+  }
+
+  // The chosen messages one under the other, byte under byte, oldest first.
+  _compare(items, from) {
+    const lines = [...items].sort((a, b) => a.ts - b.ts || a.id - b.id);
+    const bytes = lines.map((item) => item.hex.match(/../g) || []);
+    const width = Math.max(0, ...bytes.map((b) => b.length));
+    const columns = [...Array(width).keys()];
+    const changed = columns.map((i) => new Set(bytes.map((b) => b[i])).size > 1);
+    const alike = (of) => new Set(lines.map(of)).size < 2;
+    const mixed = [
+      alike((x) => x.kind === "state") ? null : "state check answers are laid out differently from other messages",
+      alike((x) => x.command) ? null : "they are of different message kinds",
+      alike((x) => x.hex.slice(0, 2)) ? null : "they are from different addresses",
+    ].filter(Boolean);
+    const stamp = (ts) => { const d = new Date(ts * 1000); return `${clock(d)}.${Math.floor((ts % 1) * 10)}`; };
+    const several = new Set(lines.map((x) => day(new Date(x.ts * 1000)))).size > 1;
+    const time = (ts) => (several ? `${day(new Date(ts * 1000)).slice(5)} ` : "") + stamp(ts);
+    const table = el("table", { className: "bytes" },
+      el("tr", {}, el("th", {}, "Byte"), ...columns.map((i) => el("th", {}, String(i + 1)))),
+      ...lines.map((item, n) => el("tr", { className: "line-of" }, el("td", {}, time(item.ts)),
+        ...columns.map((i) => el("td", { className: n && bytes[n][i] !== bytes[n - 1][i] ? "diff" : "" }, bytes[n][i] ?? "")))),
+      el("tr", { className: "marks" }, el("td", {}, "changed"), ...columns.map((i) => el("td", {}, changed[i] ? "^^" : ""))));
+    // what the bytes are, going by the longest message
+    const longest = lines[bytes.findIndex((b) => b.length === width)];
+    let at = 0;
+    const meanings = (longest?.fields || []).map(([hex, meaning]) => {
+      const first = at + 1;
+      at += hex.split(" ").length;
+      return el("div", {}, `${at > first ? `Bytes ${first}–${at}` : `Byte ${first}`}: ${meaning.replace(/: value .*/, "")}`);
+    });
+    const count = changed.filter(Boolean).length;
+    this._compared.replaceChildren(...[
+      el("div", { className: "card line" }, el("button", { className: "main", onclick: () => this._go(from) }, "Back"),
+        el("span", {}, `${lines.length} messages, oldest first. ${count} of ${width} bytes change. `
+          + "Yellow: differs from the line above.")),
+      mixed.length ? el("div", { className: "card error" }, `Take care: ${mixed.join("; ")}.`) : null,
+      el("div", { className: "card scroll" }, table),
+      el("div", { className: "card" }, el("b", {}, "What each line says"),
+        ...lines.map((item) => el("div", {}, `${time(item.ts)}  ${item.text}`))),
+      el("div", { className: "card" }, el("b", {}, "What the bytes are"), ...meanings),
+    ].filter(Boolean));
+    this._go("compare");
   }
 
   async _seen() {
@@ -255,6 +438,8 @@ class PyplejdBleLogPage extends HTMLElement {
   // Shows the time around a note, or with null the filtered list again.
   _show(view) {
     this._view = view;
+    this._export.hidden = Boolean(view?.commands); // an export goes by time, not by device
+    this._more = this._searched = null;
     this._open = null;
     this._older = false;
     this._items = [];
@@ -265,6 +450,7 @@ class PyplejdBleLogPage extends HTMLElement {
 
   _reload() {
     this._view = null;
+    this._export.hidden = false;
     this._open = null;
     this._older = false;
     this._load();
@@ -339,20 +525,22 @@ class PyplejdBleLogPage extends HTMLElement {
     const request = ++this._request, view = this._view;
     this._save();
     this._viewBar.hidden = !view;
-    if (view) this._viewText.replaceChildren(el("b", {}, `${view.title} “${view.text}”`),
-      el("p", { className: "muted" }, "Oldest first. Received and sent messages, without repeats and clock messages. "
-        + "Your filters are set aside until you tap Back. Export saves this time."));
+    const oldestFirst = view && !view.commands;
+    if (view) this._viewText.replaceChildren(el("b", {}, view.commands ? `${view.title} ${view.text}` : `${view.title} “${view.text}”`),
+      el("p", { className: "muted" }, view.commands ? "Newest first. Your filters are set aside until you tap Back."
+        : "Oldest first. Received and sent messages, without repeats and clock messages. "
+          + "Your filters are set aside until you tap Back. Export saves this time."));
     try {
       const result = await this._ws("list", { ...this._listQuery(), limit: 200 });
       // a note's time is short: all of it is fetched, then turned so that the oldest is first
-      while (view && result.more && result.items.length < 2000 && request === this._request) {
+      while (oldestFirst && result.more && result.items.length < 2000 && request === this._request) {
         const next = await this._ws("list", { ...this._listQuery(), limit: 200, before: result.more });
         result.items.push(...next.items);
         result.more = next.more;
         result.searched = next.searched;
       }
       if (request !== this._request) return;
-      if (view) { result.items.reverse(); result.more = result.searched = null; }
+      if (oldestFirst) { result.items.reverse(); result.more = result.searched = null; }
       const same = (a, b) => a.length === b.length && a[0]?.id === b[0]?.id && a.at(-1)?.id === b.at(-1)?.id;
       if (quiet && same(result.items, this._items)) return;
       this._items = result.items;
@@ -383,7 +571,7 @@ class PyplejdBleLogPage extends HTMLElement {
   }
 
   _folded() {
-    if (this._view || !this._filters.fold) return this._items.map((item) => ({ item, times: 1 }));
+    if ((this._view && !this._view.commands) || !this._filters.fold) return this._items.map((item) => ({ item, times: 1 }));
     const out = [], last = new Map();
     for (const item of this._items) { // newest first
       const key = item.hex && `${item.kind}|${item.hex}`;
@@ -404,10 +592,20 @@ class PyplejdBleLogPage extends HTMLElement {
     for (const { item, times, oldest } of this._folded()) {
       const when = new Date(item.ts * 1000);
       if (day(when) !== shownDay) { shownDay = day(when); rows.push(el("div", { className: "day" }, shownDay)); }
-      const tap = Boolean(item.fields) || item.kind === "note";
-      const open = this._open === item.id;
-      rows.push(el("div", { className: `row ${item.kind}${item.unknown ? " unknown" : ""}${tap ? " tap" : ""}`,
-          onclick: tap ? () => { this._open = open ? null : item.id; this._render(); } : () => {} },
+      const picking = this._chosen !== null;
+      const tap = picking ? Boolean(item.fields) : Boolean(item.fields) || item.kind === "note";
+      const open = !picking && this._open === item.id;
+      const chosen = picking && this._chosen.has(item.id);
+      const press = () => {
+        if (!picking) this._open = open ? null : item.id;
+        else if (chosen) this._chosen.delete(item.id);
+        else if (this._chosen.size < MOST) this._chosen.set(item.id, item);
+        if (picking) this._picking();
+        this._render();
+      };
+      rows.push(el("div", { className: `row ${item.kind}${item.unknown ? " unknown" : ""}${tap ? " tap" : ""}${chosen ? " chosen" : ""}`,
+          onclick: tap ? press : () => {} },
+        picking ? el("input", { type: "checkbox", checked: chosen, disabled: !item.fields }) : null,
         el("div", { className: "time" }, `${clock(when)}.${pad(Math.floor((item.ts % 1) * 10), 1)}`),
         el("span", { className: "dot", style: DOTS[item.kind] ? `background:${DOTS[item.kind]}` : "" }),
         el("div", { className: "what" },
@@ -466,6 +664,7 @@ class PyplejdBleLogPage extends HTMLElement {
     if (text === null) return;
     try {
       await this._ws("note", { ts, text: text.trim() || "Mark" });
+      if (this._screen !== "messages") return; // the note is kept, and shows in the list
       if (!this._filters.kinds.includes("note")) return;
       this._view = null;
       if (!this._filters.live) this._filters.paused = ts + 0.001; // a paused list moves up to the note, not past it

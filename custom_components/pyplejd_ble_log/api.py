@@ -29,6 +29,7 @@ _FILTERS = {
     vol.Optional("addresses"): vol.All([vol.All(int, vol.Range(min=0, max=255))], vol.Length(max=256)),
     vol.Optional("scenes"): vol.All([vol.All(int, vol.Range(min=0, max=127))], vol.Length(max=128)),
     vol.Optional("follow", default=False): bool,
+    vol.Optional("commands"): vol.All([vol.All(int, vol.Range(min=0, max=65535))], vol.Length(max=100)),
     vol.Optional("hidden"): vol.All([vol.All(int, vol.Range(min=0, max=65535))], vol.Length(max=100)),
     vol.Optional("unknown", default=False): bool,
     vol.Optional("changes", default=False): bool,
@@ -59,6 +60,7 @@ class _Reader:
             "scenes": {n: self.book.scene(n)[1] for n in msg.get("scenes") or []} or None,
             "follow": FOLLOW if msg.get("follow") else 0,
             "hidden": msg.get("hidden") or None,
+            "commands": msg.get("commands") or None,
             "changes": msg.get("changes", False),
             "known": words.KNOWN if msg.get("unknown") else None,
         }
@@ -191,6 +193,52 @@ async def ws_seen(hass, connection, msg) -> None:
     await _run(hass, connection, msg, job)
 
 
+def _overview(reader: _Reader) -> dict[str, Any]:
+    reader.store.flush()
+    totals, parts = reader.store.overview(reader.select["start"])
+
+    def figures(count: int, different: int, last: float) -> dict[str, Any]:
+        return {"count": count, "different": different, "last": last}
+
+    devices: dict[int, list[dict[str, Any]]] = {}
+    for command, address, *rest in parts:
+        # sensor data comes from the sensor, not from the lamps that listen to its address
+        name = reader.book.sensor(address) if command == 0x0420 else _listed(reader.book, address)[1]
+        devices.setdefault(command, []).append({"address": address, "name": name, **figures(*rest)})
+    kinds = [
+        {"command": command, "name": words.command_name(command), "unknown": words.unknown(command), **figures(*rest),
+         "devices": sorted(devices[command], key=lambda d: d["address"])}
+        for command, *rest in totals
+    ]
+    return {"kinds": sorted(kinds, key=lambda k: (not k["unknown"], k["command"]))}
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/overview", vol.Optional("start"): cv.string})
+@websocket_api.async_response
+async def ws_overview(hass, connection, msg) -> None:
+    await _run(hass, connection, msg, _overview)
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/variants",
+        vol.Required("command"): vol.All(int, vol.Range(min=0, max=65535)),
+        vol.Required("address"): vol.All(int, vol.Range(min=0, max=255)),
+        vol.Optional("start"): cv.string,
+    }
+)
+@websocket_api.async_response
+async def ws_variants(hass, connection, msg) -> None:
+    def job(reader: _Reader) -> dict[str, Any]:
+        reader.store.flush()
+        found = reader.store.variants(msg["command"], msg["address"], reader.select["start"])
+        return {"items": [_item(reader, row, reader.text(row)) for row in found]}
+
+    await _run(hass, connection, msg, job)
+
+
 @websocket_api.require_admin
 @websocket_api.websocket_command(
     {
@@ -221,5 +269,5 @@ async def ws_note_delete(hass, connection, msg) -> None:
 
 
 def async_register(hass: HomeAssistant) -> None:
-    for command in (ws_list, ws_export, ws_seen, ws_note, ws_note_delete):
+    for command in (ws_list, ws_export, ws_seen, ws_overview, ws_variants, ws_note, ws_note_delete):
         websocket_api.async_register_command(hass, command)

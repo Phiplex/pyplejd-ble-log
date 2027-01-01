@@ -226,3 +226,21 @@ async def test_search_limit(hass, hass_ws_client, monkeypatch):
         items += page["items"]
         more = page["more"]
     assert [x["command"] for x in items] == [0x38]
+
+
+async def test_overview_and_variants(hass, hass_ws_client):
+    await setup(hass)
+    client = await hass_ws_client(hass)
+    on, off, other = "2a0110009801242500", "2a0110009800242500", "2b0110009801242500"
+    for line in ("390102003800", "39010300381c0022", "39010300381c0022", on, off, on, other):
+        heard(line)
+    kinds = (await ask(client, "overview"))["kinds"]
+    assert [k["command"] for k in kinds] == [0x38, 0x98]  # unknown on top
+    assert (kinds[0]["count"], kinds[0]["different"], len(kinds[0]["devices"])) == (3, 2, 1)
+    assert (kinds[1]["count"], kinds[1]["different"]) == (4, 2)  # the same contents from another address
+    assert [(d["address"], d["count"], d["different"]) for d in kinds[1]["devices"]] == [(42, 3, 2), (43, 1, 1)]
+    items = (await ask(client, "variants", command=0x98, address=42))["items"]
+    assert [x["hex"] for x in items] == [off, on] and items[0]["fields"]
+    assert (await ask(client, "overview", start="2100-01-01T00:00:00+00:00"))["kinds"] == []
+    rows = (await ask(client, "list", addresses=[43], commands=[0x98], kinds=["rx", "tx"]))["items"]
+    assert [x["hex"] for x in rows] == [other]
