@@ -29,8 +29,9 @@ _FILTERS = {
     vol.Optional("addresses"): vol.All([vol.All(int, vol.Range(min=0, max=255))], vol.Length(max=256)),
     vol.Optional("scenes"): vol.All([vol.All(int, vol.Range(min=0, max=127))], vol.Length(max=128)),
     vol.Optional("follow", default=False): bool,
-    vol.Optional("commands"): vol.All([vol.All(int, vol.Range(min=0, max=65535))], vol.Length(max=100)),
+    vol.Optional("hidden"): vol.All([vol.All(int, vol.Range(min=0, max=65535))], vol.Length(max=100)),
     vol.Optional("unknown", default=False): bool,
+    vol.Optional("changes", default=False): bool,
     vol.Optional("search", default=""): vol.All(str, vol.Length(max=100)),
 }
 
@@ -57,7 +58,8 @@ class _Reader:
             "addresses": msg.get("addresses") or None,
             "scenes": {n: self.book.scene(n)[1] for n in msg.get("scenes") or []} or None,
             "follow": FOLLOW if msg.get("follow") else 0,
-            "commands": msg.get("commands") or None,  # none chosen means all
+            "hidden": msg.get("hidden") or None,
+            "changes": msg.get("changes", False),
         }
         self.unknown = msg.get("unknown", False)
         self.search = msg.get("search", "").strip().lower()

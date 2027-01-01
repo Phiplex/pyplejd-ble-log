@@ -2,12 +2,31 @@
 const DOMAIN = "pyplejd_ble_log";
 // what a row is: filter value, label, shown from the start, color of its dot and check box
 const KINDS = [["rx", "Received", true, "#2e7d32"], ["tx", "Sent by HA", true, "#1e88e5"],
-  ["state", "State checks", false, "#8a8a8a"], ["debug", "Debug lines", true, "#8e24aa"], ["note", "Notes", true, "#f9a825"]];
+  ["state", "State check answers", false, "#8a8a8a"], ["debug", "Debug lines", true, "#8e24aa"], ["note", "Notes", true, "#f9a825"]];
 const DOTS = Object.fromEntries(KINDS.map(([kind, , , color]) => [kind, color]));
 // message kinds: short label and its color
 const TAGS = { 0x0015: ["ask buttons", "#6d4c41"], 0x0016: ["button", "#c62828"], 0x001b: ["clock", "#00838f"],
-  0x0021: ["scene", "#6a1b9a"], 0x0097: ["order", "#1565c0"], 0x0098: ["state", "#2e7d32"], 0x00c8: ["state", "#2e7d32"],
+  0x0021: ["scene", "#6a1b9a"], 0x0097: ["order", "#1565c0"], 0x0098: ["level", "#2e7d32"], 0x00c8: ["level", "#2e7d32"],
   0x0420: ["sensor", "#ad5700"], 0x0434: ["light", "#827717"], 0x002b: ["fault", "#ad1457"] };
+// the filters are remembered in this browser
+const SAVED = "pyplejd_ble_log.filters";
+const DEFAULTS = () => ({ kinds: KINDS.filter((k) => k[2]).map((k) => k[0]), addresses: [], hidden: [], scenes: [],
+  follow: false, unknown: false, changes: false, search: "", from: "", to: "", fold: true, live: true, paused: null });
+
+function savedFilters() {
+  const filters = DEFAULTS();
+  try {
+    const saved = JSON.parse(localStorage.getItem(SAVED) || "{}");
+    for (const [key, value] of Object.entries(filters)) {
+      const same = key === "paused" ? typeof saved[key] === "number"
+        : typeof saved[key] === typeof value && Array.isArray(saved[key]) === Array.isArray(value);
+      if (same) filters[key] = saved[key];
+    }
+  } catch { /* no storage, or not readable: start with the defaults */ }
+  if (!filters.live && filters.paused === null) filters.paused = Date.now() / 1000;
+  return filters;
+}
+
 const tag = (command) => TAGS[command] || [`0x${command.toString(16).padStart(4, "0")}`, "#546e7a"];
 
 const CSS = `
@@ -97,8 +116,7 @@ class PyplejdBleLogPage extends HTMLElement {
     this._items = [];
     this._more = null;
     this._open = null;
-    this._filters = { kinds: KINDS.filter((k) => k[2]).map((k) => k[0]), addresses: [], commands: [], scenes: [], follow: false,
-      unknown: false, search: "", from: "", to: "", fold: true, live: true };
+    this._filters = savedFilters();
     this._request = 0;
     this._ticks = 0;
   }
@@ -128,8 +146,21 @@ class PyplejdBleLogPage extends HTMLElement {
 
   _query() {
     const f = this._filters;
-    return { kinds: [...f.kinds, "mark"], addresses: f.addresses, commands: f.commands, scenes: f.scenes, follow: f.follow,
-      unknown: f.unknown, search: f.search, start: iso(f.from), end: iso(f.to, true) };
+    return { kinds: [...f.kinds, "mark"], addresses: f.addresses, hidden: f.hidden, scenes: f.scenes, follow: f.follow,
+      unknown: f.unknown, changes: f.changes, search: f.search, start: iso(f.from), end: iso(f.to, true) };
+  }
+
+  // Without Live the list ends where it was paused. A "To" time says by itself where to end.
+  _listQuery() {
+    const f = this._filters, query = this._query();
+    if (!f.live && !f.to) query.end = new Date(f.paused * 1000).toISOString();
+    return query;
+  }
+
+  _save() {
+    const f = this._filters;
+    try { localStorage.setItem(SAVED, JSON.stringify(f)); } catch { /* then they last until the page is left */ }
+    this._pausedText.textContent = f.live ? "" : `Paused at ${clock(new Date(f.paused * 1000))}`;
   }
 
   _build() {
@@ -139,8 +170,7 @@ class PyplejdBleLogPage extends HTMLElement {
     this._seenLists = { addresses: [], commands: [], scenes: [] };
     this._picks = [
       this._picker("addresses", "All addresses", "addresses", () => this._addressGroups()),
-      this._picker("commands", "All message kinds", "message kinds", () => [["", this._seenLists.commands.map(
-        ([command, name]) => [command, name, this._tag(command)])]]),
+      this._kindPicker(),
       this._picker("scenes", "No scene filter", "scenes", () => [[false, "Scenes"], [true, "Schedules"]].map(
         ([scheduled, heading]) => [heading,
         this._seenLists.scenes.filter((s) => s[2] === scheduled).map(([number, name]) => [number, name])])),
@@ -151,8 +181,9 @@ class PyplejdBleLogPage extends HTMLElement {
     this.shadowRoot.addEventListener("click", (ev) => {
       for (const p of this._picks) if (!ev.composedPath().includes(p.node)) p.node.open = false;
     });
-    this._from = el("input", { type: "datetime-local", step: 1, onchange: change((t) => { f.from = t.value; this._count(); }) });
-    this._to = el("input", { type: "datetime-local", step: 1, onchange: change((t) => { f.to = t.value; this._count(); }) });
+    this._pausedText = el("span", { className: "muted" });
+    this._from = el("input", { type: "datetime-local", step: 1, value: f.from, onchange: change((t) => { f.from = t.value; this._count(); }) });
+    this._to = el("input", { type: "datetime-local", step: 1, value: f.to, onchange: change((t) => { f.to = t.value; this._count(); }) });
     const check = (label, checked, onchange) => el("label", {}, el("input", { type: "checkbox", checked, onchange }), label);
     this._all = el("input", { type: "checkbox", checked: true, onchange: () => this._count() });
     this._counted = el("span", { className: "muted" });
@@ -182,14 +213,22 @@ class PyplejdBleLogPage extends HTMLElement {
           return node;
         })),
       el("div", { className: "card line" }, ...this._picks.map((p) => p.node),
-        el("input", { type: "search", placeholder: "Search words or hex",
+        el("input", { type: "search", placeholder: "Search words or hex", value: f.search,
           onchange: change((t) => { f.search = t.value; }) }),
-        check("Only unknown", false, change((t) => { f.unknown = t.checked; })),
-        check("Fold repeats", true, (ev) => { f.fold = ev.target.checked; this._render(); }),
-        check("Live", true, (ev) => { f.live = ev.target.checked; if (f.live) { this._older = false; this._load(); } })),
+        check("Only unknown", f.unknown, change((t) => { f.unknown = t.checked; })),
+        check("Only changes", f.changes, change((t) => { f.changes = t.checked; })),
+        check("Fold repeats", f.fold, (ev) => { f.fold = ev.target.checked; this._save(); this._render(); }),
+        check("Live", f.live, (ev) => {
+          f.live = ev.target.checked;
+          f.paused = f.live ? null : Date.now() / 1000;
+          this._save();
+          if (f.live) { this._older = false; this._load(); }
+        }),
+        this._pausedText),
       el("div", { className: "card line" }, el("label", {}, "From", this._from), el("label", {}, "To", this._to),
         el("button", { onclick: () => { f.from = f.to = this._from.value = this._to.value = ""; this._older = false; this._load(); this._count(); } }, "Clear")),
       this._export, this._status, this._list, this._older_button));
+    this._save();
   }
 
   async _seen() {
@@ -210,6 +249,30 @@ class PyplejdBleLogPage extends HTMLElement {
     return [["output", "Outputs"], ["room", "Rooms"], ["group", "Input groups"], ["device", "Buttons and sensors"],
       ["other", "Other"]].map(([group, heading]) => [heading, this._seenLists.addresses
         .filter((a) => a[1] === group).map(([address, , name]) => [address, `${address}: ${name}`])]);
+  }
+
+  // Every kind is ticked until it is unticked, so a kind that turns up later is shown.
+  _kindPicker() {
+    const summary = el("summary", {}, "All message kinds"), list = el("div");
+    const picker = { node: el("details", { className: "pick" }, summary, list) };
+    picker.show = () => {
+      const f = this._filters, kinds = this._seenLists.commands;
+      const hide = (hidden) => { f.hidden = hidden; picker.show(); this._reload(); };
+      const top = list.scrollTop;
+      list.replaceChildren(
+        el("div", { className: "tools" },
+          el("button", { onclick: (ev) => { ev.stopPropagation(); hide([]); } }, "All"),
+          el("button", { onclick: (ev) => { ev.stopPropagation(); hide(kinds.map(([command]) => command)); } }, "None")),
+        ...kinds.map(([command, name]) => el("label", {},
+          el("input", { type: "checkbox", checked: !f.hidden.includes(command), onchange: (ev) => hide(ev.target.checked
+            ? this._filters.hidden.filter((c) => c !== command) : [...this._filters.hidden, command]) }),
+          this._tag(command), name)));
+      list.scrollTop = top;
+      summary.textContent = !f.hidden.length ? "All message kinds"
+        : `${f.hidden.length} message kind${f.hidden.length === 1 ? "" : "s"} hidden`;
+    };
+    picker.show();
+    return picker;
   }
 
   // A drop-down list of check boxes; nothing ticked means everything. `groups()` gives [heading, [value, name, tag]].
@@ -248,8 +311,9 @@ class PyplejdBleLogPage extends HTMLElement {
 
   async _load(quiet) {
     const request = ++this._request;
+    this._save();
     try {
-      const result = await this._ws("list", { ...this._query(), limit: 200 });
+      const result = await this._ws("list", { ...this._listQuery(), limit: 200 });
       if (request !== this._request) return;
       const newest = result.items[0]?.id;
       if (quiet && newest === this._items[0]?.id && result.items.length === this._items.length) return;
@@ -265,7 +329,7 @@ class PyplejdBleLogPage extends HTMLElement {
     const request = ++this._request;
     this._older = true;
     try {
-      const result = await this._ws("list", { ...this._query(), limit: 200, before: this._more });
+      const result = await this._ws("list", { ...this._listQuery(), limit: 200, before: this._more });
       if (request !== this._request) return;
       this._items = [...this._items, ...result.items];
       this._more = result.more;
@@ -297,7 +361,6 @@ class PyplejdBleLogPage extends HTMLElement {
   _render() {
     const rows = [];
     let shownDay = "";
-    const tags = this._filters.commands.length !== 1; // one chosen kind needs no label
     for (const { item, times, oldest } of this._folded()) {
       const when = new Date(item.ts * 1000);
       if (day(when) !== shownDay) { shownDay = day(when); rows.push(el("div", { className: "day" }, shownDay)); }
@@ -308,7 +371,7 @@ class PyplejdBleLogPage extends HTMLElement {
         el("div", { className: "time" }, `${clock(when)}.${pad(Math.floor((item.ts % 1) * 10), 1)}`),
         el("span", { className: "dot", style: DOTS[item.kind] ? `background:${DOTS[item.kind]}` : "" }),
         el("div", { className: "what" },
-          el("div", {}, tags && item.command !== null && item.command !== undefined ? this._tag(item.command) : null,
+          el("div", {}, item.command !== null && item.command !== undefined ? this._tag(item.command) : null,
             item.kind === "note" ? `Note: ${item.text}` : item.text,
             times > 1 ? el("span", { className: "muted" }, `  × ${times} since ${clock(new Date(oldest * 1000))}`
               // the count goes on in rows that are not loaded yet
@@ -357,6 +420,7 @@ class PyplejdBleLogPage extends HTMLElement {
     try {
       await this._ws("note", { ts, text: text.trim() || "Mark" });
       if (!this._filters.kinds.includes("note")) return;
+      if (!this._filters.live) this._filters.paused = ts + 0.001; // a paused list moves up to the note, not past it
       this._load();
     } catch (err) { this._fail(err); }
   }

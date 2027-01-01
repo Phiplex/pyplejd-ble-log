@@ -53,6 +53,14 @@ def _scene_clause(scenes: dict[int, set[int]], follow: float) -> tuple[str, list
     return f"({' OR '.join(any_of)})", args
 
 
+# Not a report (0x0098, 0x00c8) or state check answer that says what the one before it from that output said.
+_CHANGES = (
+    "NOT ((kind = 'state' OR (kind = 'rx' AND command IN (152, 200))) AND hex IS (SELECT p.hex FROM log AS p"
+    " WHERE p.address = log.address AND p.kind = log.kind AND p.command IS log.command"
+    " AND (p.ts, p.id) < (log.ts, log.id) ORDER BY p.ts DESC, p.id DESC LIMIT 1))"
+)
+
+
 class Store:
     """Rows are written by a thread of its own, so that Home Assistant is never held up by the disk."""
 
@@ -77,6 +85,7 @@ class Store:
                 " hex TEXT NOT NULL, address INTEGER, command INTEGER, text TEXT NOT NULL)"
             )
             db.execute("CREATE INDEX IF NOT EXISTS log_ts ON log (ts)")
+            db.execute("CREATE INDEX IF NOT EXISTS log_address ON log (address, ts)")
         self._thread = threading.Thread(target=self._write, name="pyplejd_ble_log", daemon=True)
         self._thread.start()
 
@@ -132,7 +141,8 @@ class Store:
         end: float | None = None,
         kinds: list[str] | None = None,
         addresses: list[int] | None = None,
-        commands: list[int] | None = None,
+        hidden: list[int] | None = None,
+        changes: bool = False,
         scenes: dict[int, set[int]] | None = None,
         follow: float = 0,
         before: tuple[float, int] | None = None,
@@ -152,9 +162,11 @@ class Store:
             clause, values = _scene_clause(scenes, follow)
             where.append(clause)
             args.extend(values)
-        if commands is not None:
-            where.append(f"(command IN ({','.join('?' * len(commands))}) OR kind = 'note')")
-            args.extend(commands)
+        if hidden is not None:
+            where.append(f"(command IS NULL OR command NOT IN ({','.join('?' * len(hidden))}))")
+            args.extend(hidden)
+        if changes:
+            where.append(_CHANGES)
         if kinds is not None:
             where.append(f"kind IN ({','.join('?' * len(kinds))})")
             args.extend(kinds)
