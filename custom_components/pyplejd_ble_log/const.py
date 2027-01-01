@@ -2,7 +2,7 @@
 
 DOMAIN = "pyplejd_ble_log"
 NAME = "pyplejd BLE log"
-DB_NAME = "pyplejd_ble.db"
+DB_NAME = ".storage/pyplejd_ble.db"
 
 CONF_LOGGING = "logging"  # field in the Configure dialog, mirrors the switch
 CONF_DEBUG = "debug_lines"  # also keep pyplejd's own text lines

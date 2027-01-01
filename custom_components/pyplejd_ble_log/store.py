@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import os
 import queue
 import sqlite3
 import threading
@@ -51,6 +52,7 @@ class Store:
         return db
 
     def start(self) -> None:
+        os.makedirs(os.path.dirname(self.path), exist_ok=True)
         with closing(self._open()) as db, db:
             db.execute(
                 "CREATE TABLE IF NOT EXISTS log (id INTEGER PRIMARY KEY, ts REAL NOT NULL, kind TEXT NOT NULL,"

@@ -1,4 +1,4 @@
-"""pyplejd BLE log: pyplejd's Bluetooth messages in <config>/pyplejd_ble.db, with a page to read them."""
+"""pyplejd BLE log: pyplejd's Bluetooth messages in <config>/.storage/pyplejd_ble.db, with a page to read them."""
 
 from __future__ import annotations
 

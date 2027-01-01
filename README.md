@@ -31,7 +31,7 @@ that connection, which may not be everything the Plejd app exchanges with a devi
   Warnings are always kept.
 - **Days to keep**: 7 by default, 1-30. Never more than a million rows.
 
-The messages are in `/config/pyplejd_ble.db` (SQLite). While logging is on, pyplejd's debug lines do not appear in
+The messages are in `/config/.storage/pyplejd_ble.db` (SQLite). While logging is on, pyplejd's debug lines do not appear in
 Home Assistant's own log; warnings and errors still do.
 
 ## Updating from 1.x
