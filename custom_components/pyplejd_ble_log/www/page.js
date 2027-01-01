@@ -69,6 +69,7 @@ input.kind:checked{background:var(--c) url("data:image/svg+xml,%3Csvg xmlns='htt
 .day{font-weight:500;margin:10px 4px 2px}
 pre{margin:2px 0 8px;padding:10px;border-radius:8px;background:var(--secondary-background-color,#eef);
   font:13px/1.45 ui-monospace,Menlo,monospace;overflow-x:auto;font-variant-ligatures:none;font-feature-settings:'calt' 0}
+[hidden]{display:none!important}
 .tools{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 8px}
 .muted{color:var(--secondary-text-color,#666)}
 .error{color:var(--error-color,#c62828)}
@@ -116,6 +117,7 @@ class PyplejdBleLogPage extends HTMLElement {
     this._items = [];
     this._more = null;
     this._open = null;
+    this._view = null; // the time around one note, in place of what the filters give
     this._filters = savedFilters();
     this._request = 0;
     this._ticks = 0;
@@ -134,7 +136,9 @@ class PyplejdBleLogPage extends HTMLElement {
     this._timer = setInterval(() => {
       // not while reading a row or older rows: the list would move under the finger
       const f = this._filters; // a search looks through many rows, so it is not repeated by itself
-      if (f.live && !f.search && !f.unknown && this._open === null && !this._older && !f.to && !document.hidden) this._load(true);
+      const view = this._view; // the time after a note fills up while it is watched
+      const grows = view ? Date.now() / 1000 < view.end + 5 : f.live && !f.search && !f.unknown && !this._older && !f.to;
+      if (grows && this._open === null && !document.hidden) this._load(true);
       // new addresses and message kinds, but not while a list is being picked from
       if (++this._ticks % 20 === 0 && !this._picks.some((p) => p.node.open)) this._seen();
     }, 3000);
@@ -145,6 +149,12 @@ class PyplejdBleLogPage extends HTMLElement {
   _ws(type, data = {}) { return this._hass.callWS({ type: `${DOMAIN}/${type}`, ...data }); }
 
   _query() {
+    // Around a note the filters are set aside, not changed: "Back" brings them back as they were.
+    const view = this._view;
+    if (view) {
+      return { kinds: ["rx", "tx", "note", "mark"], addresses: [], hidden: [], scenes: [], follow: false, unknown: false,
+        changes: true, search: "", start: new Date(view.start * 1000).toISOString(), end: new Date(view.end * 1000).toISOString() };
+    }
     const f = this._filters;
     return { kinds: [...f.kinds, "mark"], addresses: f.addresses, hidden: f.hidden, scenes: f.scenes, follow: f.follow,
       unknown: f.unknown, changes: f.changes, search: f.search, start: iso(f.from), end: iso(f.to, true) };
@@ -153,7 +163,7 @@ class PyplejdBleLogPage extends HTMLElement {
   // Without Live the list ends where it was paused. A "To" time says by itself where to end.
   _listQuery() {
     const f = this._filters, query = this._query();
-    if (!f.live && !f.to) query.end = new Date(f.paused * 1000).toISOString();
+    if (!this._view && !f.live && !f.to) query.end = new Date(f.paused * 1000).toISOString();
     return query;
   }
 
@@ -165,7 +175,7 @@ class PyplejdBleLogPage extends HTMLElement {
 
   _build() {
     const f = this._filters;
-    const change = (apply) => (ev) => { apply(ev.target); this._open = null; this._older = false; this._load(); };
+    const change = (apply) => (ev) => { apply(ev.target); this._view = null; this._open = null; this._older = false; this._load(); };
     this._menu = el("ha-menu-button", { hass: this._hass, narrow: this._narrow });
     this._seenLists = { addresses: [], commands: [], scenes: [] };
     this._picks = [
@@ -198,6 +208,9 @@ class PyplejdBleLogPage extends HTMLElement {
         el("button", { onclick: () => this._copy() }, "Copy")),
       this._exportBox);
     this._status = el("div", { className: "muted" });
+    this._viewText = el("div");
+    this._viewBar = el("div", { className: "card", hidden: true }, this._viewText,
+      el("div", { className: "line" }, el("button", { className: "main", onclick: () => this._show(null) }, "Back")));
     this._list = el("div", { className: "card" });
     this._older_button = el("button", { onclick: () => this._loadOlder() }, "Load older");
     this.shadowRoot.append(el("style", { textContent: CSS }), el("div", { className: "wrap" },
@@ -222,12 +235,12 @@ class PyplejdBleLogPage extends HTMLElement {
           f.live = ev.target.checked;
           f.paused = f.live ? null : Date.now() / 1000;
           this._save();
-          if (f.live) { this._older = false; this._load(); }
+          if (f.live || this._view) { this._view = null; this._older = false; this._load(); }
         }),
         this._pausedText),
       el("div", { className: "card line" }, el("label", {}, "From", this._from), el("label", {}, "To", this._to),
-        el("button", { onclick: () => { f.from = f.to = this._from.value = this._to.value = ""; this._older = false; this._load(); this._count(); } }, "Clear")),
-      this._export, this._status, this._list, this._older_button));
+        el("button", { onclick: () => { f.from = f.to = this._from.value = this._to.value = ""; this._view = null; this._older = false; this._load(); this._count(); } }, "Clear")),
+      this._export, this._status, this._viewBar, this._list, this._older_button));
     this._save();
   }
 
@@ -238,7 +251,19 @@ class PyplejdBleLogPage extends HTMLElement {
     } catch (err) { this._fail(err); }
   }
 
+  // Shows the time around a note, or with null the filtered list again.
+  _show(view) {
+    this._view = view;
+    this._open = null;
+    this._older = false;
+    this._items = [];
+    this._load();
+    this._count();
+    if (view) this._viewBar.scrollIntoView({ block: "nearest" });
+  }
+
   _reload() {
+    this._view = null;
     this._open = null;
     this._older = false;
     this._load();
@@ -261,8 +286,8 @@ class PyplejdBleLogPage extends HTMLElement {
       const top = list.scrollTop;
       list.replaceChildren(
         el("div", { className: "tools" },
-          el("button", { onclick: (ev) => { ev.stopPropagation(); hide([]); } }, "All"),
-          el("button", { onclick: (ev) => { ev.stopPropagation(); hide(kinds.map(([command]) => command)); } }, "None")),
+          el("button", { onclick: (ev) => { ev.stopPropagation(); hide([]); } }, "Select all"),
+          el("button", { onclick: (ev) => { ev.stopPropagation(); hide(kinds.map(([command]) => command)); } }, "Deselect all")),
         ...kinds.map(([command, name]) => el("label", {},
           el("input", { type: "checkbox", checked: !f.hidden.includes(command), onchange: (ev) => hide(ev.target.checked
             ? this._filters.hidden.filter((c) => c !== command) : [...this._filters.hidden, command]) }),
@@ -310,13 +335,24 @@ class PyplejdBleLogPage extends HTMLElement {
   }
 
   async _load(quiet) {
-    const request = ++this._request;
+    const request = ++this._request, view = this._view;
     this._save();
+    this._viewBar.hidden = !view;
+    if (view) this._viewText.replaceChildren(el("b", {}, `${view.title} “${view.text}”`),
+      el("p", { className: "muted" }, "Oldest first. Received and sent messages, without repeats and clock messages. "
+        + "Your filters are set aside until you tap Back. Export saves this time."));
     try {
       const result = await this._ws("list", { ...this._listQuery(), limit: 200 });
+      // a note's time is short: all of it is fetched, then turned so that the oldest is first
+      while (view && result.more && result.items.length < 2000 && request === this._request) {
+        const next = await this._ws("list", { ...this._listQuery(), limit: 200, before: result.more });
+        result.items.push(...next.items);
+        result.more = next.more;
+      }
       if (request !== this._request) return;
-      const newest = result.items[0]?.id;
-      if (quiet && newest === this._items[0]?.id && result.items.length === this._items.length) return;
+      if (view) { result.items.reverse(); result.more = null; }
+      const same = (a, b) => a.length === b.length && a[0]?.id === b[0]?.id && a.at(-1)?.id === b.at(-1)?.id;
+      if (quiet && same(result.items, this._items)) return;
       this._items = result.items;
       this._more = result.more;
       this._status.className = "muted";
@@ -343,7 +379,7 @@ class PyplejdBleLogPage extends HTMLElement {
   }
 
   _folded() {
-    if (!this._filters.fold) return this._items.map((item) => ({ item, times: 1 }));
+    if (this._view || !this._filters.fold) return this._items.map((item) => ({ item, times: 1 }));
     const out = [], last = new Map();
     for (const item of this._items) { // newest first
       const key = item.hex && `${item.kind}|${item.hex}`;
@@ -396,18 +432,22 @@ class PyplejdBleLogPage extends HTMLElement {
       this._export.scrollIntoView({ block: "nearest" });
     };
     if (item.kind === "note") {
-      return el("div", { className: "tools" }, el("button", { onclick: async () => {
-        if (!confirm("Delete this note?")) return;
-        await this._ws("note/delete", { row: item.id });
-        this._open = null;
-        this._load();
-      } }, "Delete note"), el("button", { onclick: around(20) }, "Export ±20 s"));
+      const show = (title, before, after) => () => this._show(
+        { title, text: item.text, note: item.id, start: item.ts - before, end: item.ts + after });
+      return el("div", { className: "tools" },
+        el("button", { onclick: show("2 minutes after the note", 0, 120) }, "Show next 2 min"),
+        el("button", { onclick: show("20 seconds before and after the note", 20, 20) }, "Show ±20 s"),
+        el("button", { onclick: async () => {
+          if (!confirm("Delete this note?")) return;
+          await this._ws("note/delete", { row: item.id });
+          this._show(this._view?.note === item.id ? null : this._view);
+        } }, "Delete note"));
     }
     const width = Math.floor((this._list.clientWidth - 40) / 7.9);
     const { text, tree } = drawing(item.fields, width);
     return el("div", {},
       el("pre", { style: `white-space:${tree ? "pre" : "pre-wrap"}` }, [text, ...item.bits].join("\n")),
-      el("div", { className: "tools" },
+      this._view ? null : el("div", { className: "tools" },
         el("button", { onclick: around(5) }, "Export ±5 s"),
         el("button", { onclick: around(20) }, "Export ±20 s"),
         el("button", { onclick: around(120) }, "Export ±2 min")));
@@ -420,6 +460,7 @@ class PyplejdBleLogPage extends HTMLElement {
     try {
       await this._ws("note", { ts, text: text.trim() || "Mark" });
       if (!this._filters.kinds.includes("note")) return;
+      this._view = null;
       if (!this._filters.live) this._filters.paused = ts + 0.001; // a paused list moves up to the note, not past it
       this._load();
     } catch (err) { this._fail(err); }

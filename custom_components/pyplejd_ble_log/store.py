@@ -58,6 +58,8 @@ _CHANGES = (
     "NOT ((kind = 'state' OR (kind = 'rx' AND command IN (152, 200))) AND hex IS (SELECT p.hex FROM log AS p"
     " WHERE p.address = log.address AND p.kind = log.kind AND p.command IS log.command"
     " AND (p.ts, p.id) < (log.ts, log.id) ORDER BY p.ts DESC, p.id DESC LIMIT 1))"
+    # the clock says something new every time, so it never repeats, but it is not a change either
+    " AND NOT (kind IN ('rx', 'tx') AND command IS 27)"
 )
 
 

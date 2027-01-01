@@ -201,3 +201,7 @@ async def test_only_changes(hass, hass_ws_client):
         heard(line)
     shown = (await ask(client, "list", changes=True, kinds=["rx"]))["items"]
     assert [x["hex"] for x in shown] == [on, off, other, on]
+    heard("010110001b3b4e376b01")
+    hexes = [x["hex"] for x in (await ask(client, "list", changes=True, kinds=["rx"]))["items"]]
+    assert "010110001b3b4e376b01" not in hexes and len(hexes) == 4
+    assert len((await ask(client, "list", kinds=["rx"]))["items"]) == 7
