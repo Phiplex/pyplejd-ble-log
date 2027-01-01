@@ -45,8 +45,11 @@ _TYPES = {0x00: " (write)", 0x01: " (ack)", 0x02: ": read request", 0x03: ": rep
           0x10: " (no reply wanted)"}
 
 
+KNOWN = sorted({*_COMMANDS, *_GUESSED})  # command numbers with a name
+
+
 def unknown(command: int | None) -> bool:
-    return command is not None and command not in _COMMANDS and command not in _GUESSED
+    return command is not None and command not in KNOWN
 
 
 def command_name(command: int) -> str:

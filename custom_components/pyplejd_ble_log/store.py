@@ -145,6 +145,7 @@ class Store:
         addresses: list[int] | None = None,
         hidden: list[int] | None = None,
         changes: bool = False,
+        known: list[int] | None = None,
         scenes: dict[int, set[int]] | None = None,
         follow: float = 0,
         before: tuple[float, int] | None = None,
@@ -169,6 +170,9 @@ class Store:
             args.extend(hidden)
         if changes:
             where.append(_CHANGES)
+        if known is not None:  # only unknown: asked of the database, so that a page's search limit never hides one
+            where.append(f"(kind = 'note' OR (command IS NOT NULL AND command NOT IN ({','.join('?' * len(known))})))")
+            args.extend(known)
         if kinds is not None:
             where.append(f"kind IN ({','.join('?' * len(kinds))})")
             args.extend(kinds)

@@ -116,6 +116,7 @@ class PyplejdBleLogPage extends HTMLElement {
     this.attachShadow({ mode: "open" });
     this._items = [];
     this._more = null;
+    this._searched = null; // how far back a search got, when it stopped before filling the list
     this._open = null;
     this._view = null; // the time around one note, in place of what the filters give
     this._filters = savedFilters();
@@ -348,13 +349,15 @@ class PyplejdBleLogPage extends HTMLElement {
         const next = await this._ws("list", { ...this._listQuery(), limit: 200, before: result.more });
         result.items.push(...next.items);
         result.more = next.more;
+        result.searched = next.searched;
       }
       if (request !== this._request) return;
-      if (view) { result.items.reverse(); result.more = null; }
+      if (view) { result.items.reverse(); result.more = result.searched = null; }
       const same = (a, b) => a.length === b.length && a[0]?.id === b[0]?.id && a.at(-1)?.id === b.at(-1)?.id;
       if (quiet && same(result.items, this._items)) return;
       this._items = result.items;
       this._more = result.more;
+      this._searched = result.searched;
       this._status.className = "muted";
       this._status.textContent = "";
       this._render();
@@ -369,6 +372,7 @@ class PyplejdBleLogPage extends HTMLElement {
       if (request !== this._request) return;
       this._items = [...this._items, ...result.items];
       this._more = result.more;
+      this._searched = result.searched;
       this._render();
     } catch (err) { this._fail(err); }
   }
@@ -415,7 +419,10 @@ class PyplejdBleLogPage extends HTMLElement {
           item.hex ? el("div", { className: "hex" }, item.hex) : null)));
       if (open) rows.push(this._detail(item));
     }
-    if (!rows.length) rows.push(el("div", { className: "muted" }, "No messages match."));
+    if (this._searched) {
+      const back = new Date(this._searched * 1000);
+      rows.push(el("div", { className: "muted" }, `Searched back to ${day(back)} ${clock(back)} only. Tap “Load older” to search further.`));
+    } else if (!rows.length) rows.push(el("div", { className: "muted" }, "No messages match."));
     this._list.replaceChildren(...rows);
     this._older_button.hidden = !this._more;
   }

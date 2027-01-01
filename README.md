@@ -24,6 +24,8 @@ that connection, which may not be everything the Plejd app exchanges with a devi
   5 minutes apart, and shows how many and since when.
 - A colored dot tells what kind of row it is (same color as its check box). A colored label names the message kind.
 - **Live** adds new messages every few seconds. It pauses while a message is open, and while searching.
+- A word search looks through 20,000 rows at a time. If that does not fill the list, it says how far back it got;
+  **Load older** goes on. **Only unknown** and the other filters have no such limit.
 - **Mark now** puts a note of your own in the list, at the moment you tapped. Tap a note for **Show next 2 min** or
   **Show ±20 s**: that time, oldest first, without repeats and clock messages, until you tap **Back**.
 - **Export** gives the time window as text: everything in it, or only what the filters show. The line count is

@@ -60,8 +60,8 @@ class _Reader:
             "follow": FOLLOW if msg.get("follow") else 0,
             "hidden": msg.get("hidden") or None,
             "changes": msg.get("changes", False),
+            "known": words.KNOWN if msg.get("unknown") else None,
         }
-        self.unknown = msg.get("unknown", False)
         self.search = msg.get("search", "").strip().lower()
 
     def text(self, row: Stored) -> str:
@@ -71,8 +71,6 @@ class _Reader:
         # Notes are the user's own marks, so the message filters never hide them.
         if row.kind == "note":
             return True
-        if self.unknown and not words.unknown(row.command):
-            return False
         return not self.search or self.search in f"{text} {row.hex}".lower()
 
 
@@ -97,15 +95,17 @@ def _item(reader: _Reader, row: Stored, text: str) -> dict[str, Any]:
 def _page(reader: _Reader, limit: int, before: tuple[float, int] | None) -> dict[str, Any]:
     reader.store.flush()
     items: list[dict[str, Any]] = []
-    cursor = None
+    cursor = searched = None
     for scanned, row in enumerate(reader.store.select(**reader.select, before=before), 1):
         text = reader.text(row)
         if reader.fits(row, text):
             items.append(_item(reader, row, text))
         if len(items) >= limit or scanned >= _SCAN_MAX:
             cursor = [row.ts, row.id]
+            if len(items) < limit:
+                searched = row.ts  # a word search stopped here without filling the page
             break
-    return {"items": items, "more": cursor}
+    return {"items": items, "more": cursor, "searched": searched}
 
 
 def _export(reader: _Reader, count_only: bool) -> dict[str, Any]:

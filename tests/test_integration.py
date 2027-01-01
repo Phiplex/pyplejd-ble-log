@@ -205,3 +205,24 @@ async def test_only_changes(hass, hass_ws_client):
     hexes = [x["hex"] for x in (await ask(client, "list", changes=True, kinds=["rx"]))["items"]]
     assert "010110001b3b4e376b01" not in hexes and len(hexes) == 4
     assert len((await ask(client, "list", kinds=["rx"]))["items"]) == 7
+
+
+async def test_search_limit(hass, hass_ws_client, monkeypatch):
+    await setup(hass)
+    client = await hass_ws_client(hass)
+    heard("33010300381b00")
+    for _ in range(6):
+        heard("2a0110009801242500")
+    monkeypatch.setattr("custom_components.pyplejd_ble_log.api._SCAN_MAX", 3)
+    # only unknown looks through the whole log
+    found = await ask(client, "list", unknown=True, kinds=["rx"])
+    assert [x["command"] for x in found["items"]] == [0x38] and found["searched"] is None
+    # a word search says how far it got, and goes on from there
+    first = await ask(client, "list", search="330103", kinds=["rx"])
+    assert not first["items"] and first["searched"] and first["more"]
+    items, more = [], first["more"]
+    while more:
+        page = await ask(client, "list", search="330103", kinds=["rx"], before=more)
+        items += page["items"]
+        more = page["more"]
+    assert [x["command"] for x in items] == [0x38]
