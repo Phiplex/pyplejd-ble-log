@@ -1,12 +1,16 @@
-"""Runs the integration in a real Home Assistant core, fed through pyplejd's own logger names."""
+"""Runs the integration in a real Home Assistant core, fed with lines as pyplejd logs them."""
 
 import logging
+import time
+import types
 from pathlib import Path
 
 from homeassistant.core import State
 from pytest_homeassistant_custom_component.common import MockConfigEntry, mock_restore_cache
 
-from custom_components.pyplejd_ble_log.const import CONF_FILE_MB, CONF_ADDRESSES, CONF_LOGGING, CONF_OLD_FILES, CONF_ONLY_UNKNOWN, DOMAIN, FILE_NAME
+from custom_components.pyplejd_ble_log import book, capture, words
+from custom_components.pyplejd_ble_log.const import CONF_DAYS, CONF_DEBUG, CONF_LOGGING, DB_NAME, DOMAIN
+from custom_components.pyplejd_ble_log.store import Row, Store
 
 SWITCH = "switch.pyplejd_ble_logging"
 
@@ -15,126 +19,135 @@ def say(name, message, level=logging.DEBUG):
     logging.getLogger(name).log(level, message)
 
 
-async def switch(hass, service):
-    await hass.services.async_call("switch", service, {"entity_id": SWITCH}, blocking=True)
+def heard(hexed):
+    say("pyplejd.ble.device.all", f"RECEIVE: lastdata {hexed} - 1 16 151 bytearray(b'')")
+
+
+async def setup(hass, **options):
+    Path(hass.config.path(DB_NAME)).unlink(missing_ok=True)
+    entry = MockConfigEntry(domain=DOMAIN, options=options)
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    return entry
+
+
+async def ask(client, what, **data):
+    await client.send_json_auto_id({"type": f"{DOMAIN}/{what}", **data})
+    answer = await client.receive_json()
+    assert answer["success"], answer
+    return answer["result"]
+
+
+def plejd(hass):
+    raw = {
+        "devices": [{"deviceId": "d", "title": "Lamp", "roomId": "r"}],
+        "rooms": [{"roomId": "r", "title": "Hall"}],
+        "outputAddress": {"d": {"0": 42}},
+    }
+    hass.data["plejd"] = {"x": types.SimpleNamespace(
+        manager=types.SimpleNamespace(cloud=types.SimpleNamespace(_details_raw=raw)))}
 
 
 async def test_config_flow(hass):
     result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": "user"})
-    assert result["type"] == "form"
     result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
     assert result["type"] == "create_entry"
     await hass.async_block_till_done()
     assert hass.states.get(SWITCH).state == "on"
-
     entry = result["result"]
-    options = await hass.config_entries.options.async_init(entry.entry_id)
-    await hass.config_entries.options.async_configure(options["flow_id"], {CONF_FILE_MB: 2, CONF_OLD_FILES: 3})
+    form = await hass.config_entries.options.async_init(entry.entry_id)
+    await hass.config_entries.options.async_configure(
+        form["flow_id"], {CONF_LOGGING: False, CONF_DEBUG: True, CONF_DAYS: 3})
     await hass.async_block_till_done()
-    assert entry.options == {CONF_FILE_MB: 2, CONF_OLD_FILES: 3, CONF_ONLY_UNKNOWN: False}
-    assert hass.states.get(SWITCH).state == "on"
-    assert await hass.config_entries.async_unload(entry.entry_id)
-
-
-async def test_on_off_and_filtering(hass, caplog):
-    logger = logging.getLogger("pyplejd.ble")
-    before = (logger.level, logger.propagate, list(logger.handlers))
-    entry = MockConfigEntry(domain=DOMAIN)
-    entry.add_to_hass(hass)
-    assert await hass.config_entries.async_setup(entry.entry_id)
-    await hass.async_block_till_done()
-
-    say("pyplejd.ble.device.all", "RECEIVE: lastdata 2a0110001601")
-    say("pyplejd.ble.device.42", "RECEIVE 42: once")
-    say("pyplejd.ble.device.all", "RECEIVE 42: once")
-    say("pyplejd.ble", "Write: ('a',)")
-    say("pyplejd.ble", "Writing to plejd mesh: ff")
-    say("pyplejd.ble.connection", "Saw device x")
-    say("pyplejd.ble.connection", "lost it", logging.WARNING)
-    await switch(hass, "turn_off")
-    say("pyplejd.ble.device.all", "while off")
-    assert (logger.level, logger.propagate, list(logger.handlers)) == before
-
-    path = Path(hass.config.path(FILE_NAME))
-    text = path.read_text()
-    assert "lastdata 2a0110001601" in text and "Write: ('a',)" in text and "lost it" in text
-    assert text.count("RECEIVE 42: once") == 1
-    for unwanted in ("Writing to", "Saw device", "while off"):
-        assert unwanted not in text
-    assert "lost it" in caplog.text and "2a0110001601" not in caplog.text
-
-    await switch(hass, "turn_on")
-    say("pyplejd.ble.device.all", "on again")
-    assert await hass.config_entries.async_unload(entry.entry_id)
-    assert "on again" in path.read_text()
-    assert (logger.level, logger.propagate, list(logger.handlers)) == before
-    path.unlink()
-
-
-async def test_off_is_remembered(hass):
-    mock_restore_cache(hass, [State(SWITCH, "off")])
-    entry = MockConfigEntry(domain=DOMAIN)
-    entry.add_to_hass(hass)
-    assert await hass.config_entries.async_setup(entry.entry_id)
-    await hass.async_block_till_done()
+    assert entry.options == {CONF_DEBUG: True, CONF_DAYS: 3}
     assert hass.states.get(SWITCH).state == "off"
     assert await hass.config_entries.async_unload(entry.entry_id)
 
 
-async def test_on_off_in_configure(hass):
-    entry = MockConfigEntry(domain=DOMAIN, options={CONF_FILE_MB: 5, CONF_OLD_FILES: 5})
-    entry.add_to_hass(hass)
-    assert await hass.config_entries.async_setup(entry.entry_id)
-    await hass.async_block_till_done()
+async def test_messages_are_stored_read_and_exported(hass, hass_ws_client, caplog):
+    logger = logging.getLogger("pyplejd.ble")
+    before = (logger.level, logger.propagate, list(logger.handlers))
+    plejd(hass)
+    entry = await setup(hass)
+    client = await hass_ws_client(hass)
 
-    async def configure(on, size):
-        form = await hass.config_entries.options.async_init(entry.entry_id)
-        default = next(k.default() for k in form["data_schema"].schema if k == CONF_LOGGING)
-        await hass.config_entries.options.async_configure(
-            form["flow_id"], {CONF_LOGGING: on, CONF_FILE_MB: size, CONF_OLD_FILES: 5}
-        )
-        await hass.async_block_till_done()
-        assert hass.states.get(SWITCH).state == ("on" if on else "off")
-        assert entry.options == {CONF_FILE_MB: size, CONF_OLD_FILES: 5, CONF_ONLY_UNKNOWN: False}
-        return default
-
-    assert await configure(False, 5) is True
-    assert await configure(True, 5) is False
-    assert await configure(False, 7) is True  # together with a size change, which reloads
-    assert await hass.config_entries.async_unload(entry.entry_id)
-
-
-async def test_only_unknown(hass):
-    entry = MockConfigEntry(domain=DOMAIN)
-    entry.add_to_hass(hass)
-    assert await hass.config_entries.async_setup(entry.entry_id)
-    await hass.async_block_till_done()
-    form = await hass.config_entries.options.async_init(entry.entry_id)
-    await hass.config_entries.options.async_configure(
-        form["flow_id"], {CONF_LOGGING: True, CONF_ONLY_UNKNOWN: True, CONF_ADDRESSES: "186", CONF_FILE_MB: 5, CONF_OLD_FILES: 5}
-    )
-    await hass.async_block_till_done()
-    path = Path(hass.config.path(FILE_NAME))
-    start = len(path.read_text())
-
-    say("pyplejd.ble.device.all", "RECEIVE: lastdata a50110009800feff00 - 165 16 152 b'x'")
-    say("pyplejd.ble.device.all", "RECEIVE 165: Unknown command received: 152")
-    say("pyplejd.ble.device.all", "RECEIVE 165:     a50110009800feff00")
-    say("pyplejd.ble.device.all", "RECEIVE: lastdata 010110001b06cb356b01 - 1 16 27 b'x'")
-    say("pyplejd.ble.device.all", "RECEIVE: Unknown command received: 27")
-    say("pyplejd.ble.device.all", "RECEIVE: lastdata b9011004ff0102 - 185 16 1279 b'x'")
-    say("pyplejd.ble.device.all", "RECEIVE: lastdata ba01100420ff - 186 16 1056 b'x'")
-    say("pyplejd.ble.device.all", "RECEIVE 78: BUTTON addr=78 button=0 action='press'")
-    say("pyplejd.ble", "Write: ('a',)")
+    heard("2a0110009701")
+    say("pyplejd.ble.device.42", "RECEIVE 42: BUTTON")  # pyplejd's own comment: a debug line
+    say("pyplejd.ble", "Write: ('2a011000c8 01ffff',)")
+    say("pyplejd.ble.device.all", r"RECEIVE: lightlevel bytearray(b'*\x01\x00\x00\x00$%\x00\x00\x00')")
+    heard("330103003 81b00".replace(" ", ""))
     say("pyplejd.ble.connection", "lost it", logging.WARNING)
+    await ask(client, "note", text="pressed the switch", ts=time.time())
+
+    items = (await ask(client, "list"))["items"][::-1]
+    assert [x["kind"] for x in items] == ["mark", "rx", "tx", "state", "rx", "debug", "note"], items
+    texts = [x["text"] for x in items]
+    assert texts[1] == "Order to Lamp · Hall: on"
+    assert texts[2].startswith("Home Assistant sends: set Lamp · Hall: on, 100%"), texts[2]
+    assert texts[3] == "State check: Lamp · Hall is on, 15%"
+    assert items[4]["unknown"] and "address 51" in texts[4]
+    assert texts[5] == "WARNING: lost it" and "lost it" in caplog.text
+    assert not [r for r in caplog.records if r.name.startswith("pyplejd") and r.levelno < logging.WARNING and r.name != "pyplejd.ble.device.all"]
+    assert "RECEIVE: lastdata" not in caplog.text  # the debug flood stays out of HA's log
+    for item in items:
+        if item["hex"]:  # the byte view covers every byte, in order
+            assert "".join(h.replace(" ", "") for h, *_ in item["fields"]) == item["hex"]
+
+    unknown = (await ask(client, "list", unknown=True))["items"]
+    assert [x["kind"] for x in unknown] == ["note", "rx"]
+    assert [x["kind"] for x in (await ask(client, "list", address=51))["items"]] == ["note", "rx"]
+    assert [x["text"] for x in (await ask(client, "list", search="order to", kinds=["rx"]))["items"]] == [texts[1]]
+    assert (await ask(client, "seen"))["addresses"][0] == [42, "Lamp · Hall"]
+
+    first = await ask(client, "list", limit=2)
+    rest = await ask(client, "list", before=first["more"])
+    assert len(first["items"]) == 2 and len(rest["items"]) == 5 and rest["more"] is None
+
+    export = await ask(client, "export")
+    assert export["count"] == 7 and "NOTE  pressed the switch" in export["text"]
+    assert "RX    2a0110009701  | Order to Lamp · Hall: on" in export["text"]
+    assert (await ask(client, "export", count_only=True))["text"] == ""
+    await ask(client, "note/delete", row=items[-1]["id"])
+    assert (await ask(client, "export", count_only=True))["count"] == 6
+
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    assert (logger.level, logger.propagate, list(logger.handlers)) == before
+
+
+async def test_debug_lines_are_kept_when_asked(hass, hass_ws_client):
+    entry = await setup(hass, **{CONF_DEBUG: True})
+    client = await hass_ws_client(hass)
+    say("pyplejd.ble.device.all", "RECEIVE 42: BUTTON")
+    say("pyplejd.ble.device.42", "RECEIVE 42: BUTTON")  # the per-device copy is left out
+    say("pyplejd.ble.connection", "Saw device x")
+    items = (await ask(client, "list", kinds=["debug"]))["items"]
+    assert [x["text"] for x in items] == ["RECEIVE 42: BUTTON"]
     assert await hass.config_entries.async_unload(entry.entry_id)
 
-    lines = [line[24:] for line in path.read_text()[start:].splitlines()]
-    assert lines == [
-        "RECEIVE: lastdata b9011004ff0102 - 185 16 1279 b'x'",
-        "RECEIVE: lastdata ba01100420ff - 186 16 1056 b'x'",
-        "lost it",
-        "--- logging stopped ---",
-    ], lines
-    assert "logging started, unknown messages only" in path.read_text()
-    path.unlink()
+
+async def test_off_is_remembered(hass):
+    mock_restore_cache(hass, [State(SWITCH, "off")])
+    entry = await setup(hass)
+    assert hass.states.get(SWITCH).state == "off"
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+def test_old_rows_are_pruned(tmp_path):
+    store = Store(str(tmp_path / "a.db"), 1, 3)
+    store.start()
+    store.add(Row(time.time() - 90000, "rx", "00", None, None, ""))
+    for n in range(5):
+        store.add(Row(time.time() + n, "note", "", None, None, str(n)))
+    store.stop()
+    store.start()  # pruned again on the next start
+    store.add(Row(time.time() + 9, "note", "", None, None, "last"))
+    store.flush()
+    # only the newest three are kept, and the day-old row is gone
+    assert [r.text for r in store.select(newest_first=False)] == ["3", "4", "last"]
+    store.stop()
+
+
+def test_unreadable_lines_are_kept_as_text():
+    assert capture.rows(1.0, "Write: (oops)", False)[0].kind == "debug"
+    assert words.describe(book.AddressBook({}), "rx", bytes.fromhex("000110002b")).startswith("Fault flags, everyone")

@@ -1,0 +1,327 @@
+// The "Plejd BLE" page. Plain web component, no build step. All text from the mesh is set with textContent.
+const DOMAIN = "pyplejd_ble_log";
+const KINDS = [["rx", "Received", true], ["tx", "Sent by HA", true], ["state", "State checks", false],
+  ["debug", "Debug lines", true], ["note", "Notes", true]];
+
+const CSS = `
+:host{display:block;height:100%;overflow:auto;background:var(--primary-background-color,#fafafa);
+  color:var(--primary-text-color,#212121);font:15px/1.4 var(--paper-font-body1_-_font-family,Roboto,sans-serif)}
+.wrap{max-width:1100px;margin:0 auto;padding:12px}
+header{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+h1{font-size:20px;font-weight:500;margin:0;flex:1}
+button,select,input{font:inherit;color:inherit;background:var(--card-background-color,#fff);
+  border:1px solid var(--divider-color,#ddd);border-radius:8px;padding:7px 10px;max-width:100%}
+button{cursor:pointer}
+button.main{background:var(--primary-color,#03a9f4);color:var(--text-primary-color,#fff);border-color:transparent}
+.card{background:var(--card-background-color,#fff);border:1px solid var(--divider-color,#ddd);border-radius:12px;padding:10px;margin-top:10px}
+.line{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+label{display:inline-flex;gap:5px;align-items:center}
+summary{cursor:pointer;font-weight:500}
+.row{display:flex;gap:10px;padding:6px 4px;border-top:1px solid var(--divider-color,#eee)}
+.row:first-child{border-top:0}
+.row.tap{cursor:pointer}
+.time{flex:0 0 92px;color:var(--secondary-text-color,#666);font-variant-numeric:tabular-nums}
+.what{flex:1;min-width:0;overflow-wrap:anywhere}
+.hex{font-family:ui-monospace,Menlo,monospace;font-size:12px;color:var(--secondary-text-color,#666);font-variant-ligatures:none;font-feature-settings:'calt' 0}
+.tx .what>div:first-child{color:var(--primary-color,#0277bd)}
+.state .what>div:first-child,.debug .what,.mark .what{color:var(--secondary-text-color,#666)}
+.note{background:rgba(255,193,7,.18)}
+.unknown .what>div:first-child{font-weight:600}
+.day{font-weight:500;margin:10px 4px 2px}
+pre{margin:2px 0 8px;padding:10px;border-radius:8px;background:var(--secondary-background-color,#eef);
+  font:13px/1.45 ui-monospace,Menlo,monospace;overflow-x:auto;font-variant-ligatures:none;font-feature-settings:'calt' 0}
+.tools{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 8px}
+.muted{color:var(--secondary-text-color,#666)}
+.error{color:var(--error-color,#c62828)}
+textarea{width:100%;height:160px;font:12px ui-monospace,Menlo,monospace}
+`;
+
+function el(tag, props = {}, ...children) {
+  const node = document.createElement(tag);
+  for (const [key, value] of Object.entries(props)) {
+    if (key.startsWith("on")) node.addEventListener(key.slice(2), value);
+    else if (key in node) node[key] = value;
+    else node.setAttribute(key, value);
+  }
+  node.append(...children.filter((c) => c !== null && c !== undefined));
+  return node;
+}
+
+const pad = (n, w = 2) => String(n).padStart(w, "0");
+const clock = (d) => `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+const day = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const localInput = (ts) => { const d = new Date(ts * 1000); return `${day(d)}T${clock(d)}`; };
+const iso = (value, endOfSecond) => value ? new Date(new Date(value).getTime() + (endOfSecond ? 999 : 0)).toISOString() : undefined;
+
+// The byte drawing: each byte group with a line down to its meaning; a list when that is too wide.
+function drawing(fields, width) {
+  const at = [];
+  let col = 0;
+  for (const [hex] of fields) { at.push(col); col += hex.length + 3; }
+  const bars = (n) => { let line = ""; for (let i = 0; i < n; i++) line = line.padEnd(at[i]) + "|"; return line; };
+  const lines = [fields.map(([hex]) => hex).join("   "), bars(fields.length)];
+  for (let i = fields.length - 1; i >= 0; i--) {
+    lines.push((bars(i).padEnd(at[i]) + "+").padEnd(col, "-") + " " + fields[i][1]);
+    if (fields[i][2]) lines.push(bars(i).padEnd(at[i] + 2) + fields[i][2]);
+  }
+  if (Math.max(...lines.map((l) => l.length)) <= width) return { text: lines.join("\n"), tree: true };
+  const w = Math.max(...fields.map(([hex]) => hex.length));
+  return { tree: false, text: fields.map(([hex, meaning, note]) =>
+    `${hex.padEnd(w)}  ${meaning}` + (note ? `\n${" ".repeat(w + 2)}${note}` : "")).join("\n") };
+}
+
+class PyplejdBleLogPage extends HTMLElement {
+  constructor() {
+    super();
+    this.attachShadow({ mode: "open" });
+    this._items = [];
+    this._more = null;
+    this._open = null;
+    this._filters = { kinds: KINDS.filter((k) => k[2]).map((k) => k[0]), address: null, command: null,
+      unknown: false, search: "", from: "", to: "", fold: true, live: true };
+    this._request = 0;
+    this._ticks = 0;
+  }
+
+  set hass(hass) {
+    const first = !this._hass;
+    this._hass = hass;
+    if (this._menu) this._menu.hass = hass;
+    if (first) { this._build(); this._load(); this._seen(); }
+  }
+
+  set narrow(narrow) { this._narrow = narrow; if (this._menu) this._menu.narrow = narrow; }
+
+  connectedCallback() {
+    this._timer = setInterval(() => {
+      // not while reading a row or older rows: the list would move under the finger
+      const f = this._filters; // a search looks through many rows, so it is not repeated by itself
+      if (f.live && !f.search && !f.unknown && this._open === null && !this._older && !f.to && !document.hidden) this._load(true);
+      // new addresses and message kinds, but not while a list is being picked from
+      if (++this._ticks % 20 === 0 && this.shadowRoot.activeElement?.tagName !== "SELECT") this._seen();
+    }, 3000);
+  }
+
+  disconnectedCallback() { clearInterval(this._timer); }
+
+  _ws(type, data = {}) { return this._hass.callWS({ type: `${DOMAIN}/${type}`, ...data }); }
+
+  _query() {
+    const f = this._filters;
+    return { kinds: [...f.kinds, "mark"], address: f.address, command: f.command,
+      unknown: f.unknown, search: f.search, start: iso(f.from), end: iso(f.to, true) };
+  }
+
+  _build() {
+    const f = this._filters;
+    const change = (apply) => (ev) => { apply(ev.target); this._open = null; this._older = false; this._load(); };
+    this._menu = el("ha-menu-button", { hass: this._hass, narrow: this._narrow });
+    this._address = el("select", { onchange: change((t) => { f.address = t.value === "" ? null : Number(t.value); }) });
+    this._command = el("select", { onchange: change((t) => { f.command = t.value === "" ? null : Number(t.value); }) });
+    this._from = el("input", { type: "datetime-local", step: 1, onchange: change((t) => { f.from = t.value; this._count(); }) });
+    this._to = el("input", { type: "datetime-local", step: 1, onchange: change((t) => { f.to = t.value; this._count(); }) });
+    const check = (label, checked, onchange) => el("label", {}, el("input", { type: "checkbox", checked, onchange }), label);
+    this._all = el("input", { type: "checkbox", checked: true, onchange: () => this._count() });
+    this._counted = el("span", { className: "muted" });
+    this._exportBox = el("div");
+    this._export = el("details", { className: "card", ontoggle: () => this._count() },
+      el("summary", {}, "Export"),
+      el("p", { className: "muted" }, "Exports the time window set above. Empty fields mean from the oldest or up to now."),
+      el("div", { className: "line" },
+        el("label", {}, this._all, "Everything in the window (ignore the other filters)")),
+      el("div", { className: "line" }, this._counted,
+        el("button", { className: "main", onclick: () => this._download() }, "Download"),
+        el("button", { onclick: () => this._copy() }, "Copy")),
+      this._exportBox);
+    this._status = el("div", { className: "muted" });
+    this._list = el("div", { className: "card" });
+    this._older_button = el("button", { onclick: () => this._loadOlder() }, "Load older");
+    this.shadowRoot.append(el("style", { textContent: CSS }), el("div", { className: "wrap" },
+      el("header", {}, this._menu, el("h1", {}, "Plejd BLE log"),
+        el("button", { className: "main", onclick: () => this._mark() }, "Mark now")),
+      el("div", { className: "card line" },
+        ...KINDS.map(([kind, label]) => check(label, f.kinds.includes(kind), change((t) => {
+          f.kinds = t.checked ? [...f.kinds, kind] : f.kinds.filter((k) => k !== kind);
+        })))),
+      el("div", { className: "card line" }, this._address, this._command,
+        el("input", { type: "search", placeholder: "Search words or hex",
+          onchange: change((t) => { f.search = t.value; }) }),
+        check("Only unknown", false, change((t) => { f.unknown = t.checked; })),
+        check("Fold repeats", true, (ev) => { f.fold = ev.target.checked; this._render(); }),
+        check("Live", true, (ev) => { f.live = ev.target.checked; if (f.live) { this._older = false; this._load(); } })),
+      el("div", { className: "card line" }, el("label", {}, "From", this._from), el("label", {}, "To", this._to),
+        el("button", { onclick: () => { f.from = f.to = this._from.value = this._to.value = ""; this._older = false; this._load(); this._count(); } }, "Clear")),
+      this._export, this._status, this._list, this._older_button));
+  }
+
+  async _seen() {
+    try {
+      const seen = await this._ws("seen");
+      const fill = (select, all, pairs) => select.replaceChildren(el("option", { value: "" }, all),
+        ...pairs.map(([value, label]) => el("option", { value: String(value) }, label)));
+      fill(this._address, "All addresses", seen.addresses.map(([a, name]) => [a, `${a}: ${name}`]));
+      fill(this._command, "All message kinds", seen.commands);
+      this._address.value = this._filters.address ?? "";
+      this._command.value = this._filters.command ?? "";
+    } catch (err) { this._fail(err); }
+  }
+
+  async _load(quiet) {
+    const request = ++this._request;
+    try {
+      const result = await this._ws("list", { ...this._query(), limit: 200 });
+      if (request !== this._request) return;
+      const newest = result.items[0]?.id;
+      if (quiet && newest === this._items[0]?.id && result.items.length === this._items.length) return;
+      this._items = result.items;
+      this._more = result.more;
+      this._status.className = "muted";
+      this._status.textContent = "";
+      this._render();
+    } catch (err) { this._fail(err); }
+  }
+
+  async _loadOlder() {
+    const request = ++this._request;
+    this._older = true;
+    try {
+      const result = await this._ws("list", { ...this._query(), limit: 200, before: this._more });
+      if (request !== this._request) return;
+      this._items = [...this._items, ...result.items];
+      this._more = result.more;
+      this._render();
+    } catch (err) { this._fail(err); }
+  }
+
+  _fail(err) {
+    this._status.className = "error";
+    this._status.textContent = err?.message || String(err);
+  }
+
+  _folded() {
+    if (!this._filters.fold) return this._items.map((item) => ({ item, times: 1 }));
+    const out = [], last = new Map();
+    for (const item of this._items) { // newest first
+      const key = item.hex && `${item.kind}|${item.hex}`;
+      const found = key ? last.get(key) : undefined;
+      // Only reports and state checks repeat by themselves; presses and orders are each an event.
+      const repeats = item.kind === "state" || /^..01..(0098|00c8|001b|0420)/.test(item.hex);
+      if (found && repeats && found.oldest - item.ts <= 300) { found.times += 1; found.oldest = item.ts; continue; }
+      const entry = { item, times: 1, oldest: item.ts };
+      out.push(entry);
+      if (key) last.set(key, entry);
+    }
+    return out;
+  }
+
+  _render() {
+    const rows = [];
+    let shownDay = "";
+    for (const { item, times } of this._folded()) {
+      const when = new Date(item.ts * 1000);
+      if (day(when) !== shownDay) { shownDay = day(when); rows.push(el("div", { className: "day" }, shownDay)); }
+      const tap = Boolean(item.fields) || item.kind === "note";
+      const open = this._open === item.id;
+      rows.push(el("div", { className: `row ${item.kind}${item.unknown ? " unknown" : ""}${tap ? " tap" : ""}`,
+          onclick: tap ? () => { this._open = open ? null : item.id; this._render(); } : () => {} },
+        el("div", { className: "time" }, `${clock(when)}.${pad(Math.floor((item.ts % 1) * 10), 1)}`),
+        el("div", { className: "what" },
+          el("div", {}, item.kind === "note" ? `Note: ${item.text}` : item.text, times > 1 ? el("span", { className: "muted" }, `  × ${times}`) : null),
+          item.hex ? el("div", { className: "hex" }, item.hex) : null)));
+      if (open) rows.push(this._detail(item));
+    }
+    if (!rows.length) rows.push(el("div", { className: "muted" }, "No messages match."));
+    this._list.replaceChildren(...rows);
+    this._older_button.hidden = !this._more;
+  }
+
+  _detail(item) {
+    const around = (seconds) => () => {
+      const f = this._filters;
+      f.from = this._from.value = localInput(Math.floor(item.ts - seconds));
+      f.to = this._to.value = localInput(Math.floor(item.ts + seconds));
+      this._export.open = true;
+      this._older = false;
+      this._load();
+      this._count();
+      this._export.scrollIntoView({ block: "nearest" });
+    };
+    if (item.kind === "note") {
+      return el("div", { className: "tools" }, el("button", { onclick: async () => {
+        if (!confirm("Delete this note?")) return;
+        await this._ws("note/delete", { row: item.id });
+        this._open = null;
+        this._load();
+      } }, "Delete note"), el("button", { onclick: around(20) }, "Export ±20 s"));
+    }
+    const width = Math.floor((this._list.clientWidth - 40) / 7.9);
+    const { text, tree } = drawing(item.fields, width);
+    return el("div", {},
+      el("pre", { style: `white-space:${tree ? "pre" : "pre-wrap"}` }, [text, ...item.bits].join("\n")),
+      el("div", { className: "tools" },
+        el("button", { onclick: around(5) }, "Export ±5 s"),
+        el("button", { onclick: around(20) }, "Export ±20 s"),
+        el("button", { onclick: around(120) }, "Export ±2 min")));
+  }
+
+  async _mark() {
+    const ts = Date.now() / 1000; // the moment of the tap, not of writing the text
+    const text = prompt(`Note for ${clock(new Date(ts * 1000))}`, "");
+    if (text === null) return;
+    try {
+      await this._ws("note", { ts, text: text.trim() || "Mark" });
+      if (!this._filters.kinds.includes("note")) return;
+      this._load();
+    } catch (err) { this._fail(err); }
+  }
+
+  _exportQuery() {
+    const q = this._query();
+    return this._all.checked ? { start: q.start, end: q.end } : q;
+  }
+
+  async _count() {
+    if (!this._export.open) return;
+    this._counted.textContent = "Counting…";
+    this._exportBox.replaceChildren();
+    try {
+      const result = await this._ws("export", { ...this._exportQuery(), count_only: true });
+      this._counted.textContent = result.cut ? `More than ${result.count} lines: narrow the time window` : `${result.count} lines`;
+    } catch (err) { this._counted.textContent = err?.message || String(err); }
+  }
+
+  async _text() {
+    const result = await this._ws("export", this._exportQuery());
+    this._counted.textContent = result.cut ? `First ${result.count} lines only` : `${result.count} lines`;
+    return result.text;
+  }
+
+  async _download() {
+    try {
+      const url = URL.createObjectURL(new Blob([await this._text()], { type: "text/plain" }));
+      const now = new Date();
+      const link = el("a", { href: url, download: `plejd_ble_${day(now)}_${clock(now).replaceAll(":", "")}.txt` });
+      this.shadowRoot.append(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+    } catch (err) { this._fail(err); }
+  }
+
+  // For where a download does not work (some apps): the clipboard, or a box to copy from by hand.
+  async _copy() {
+    try {
+      const text = await this._text();
+      try {
+        await navigator.clipboard.writeText(text);
+        this._counted.textContent += ", copied";
+      } catch {
+        const box = el("textarea", { value: text, readOnly: true });
+        this._exportBox.replaceChildren(el("p", {}, "Select all in the box and copy:"), box);
+        box.select();
+      }
+    } catch (err) { this._fail(err); }
+  }
+}
+
+customElements.define("pyplejd-ble-log-page", PyplejdBleLogPage);

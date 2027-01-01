@@ -1,4 +1,4 @@
-"""Add the integration from the UI; logging on/off, file size and count under Configure."""
+"""Add the integration from the UI; logging on/off, debug lines and days to keep under Configure."""
 
 from __future__ import annotations
 
@@ -7,17 +7,7 @@ from homeassistant.config_entries import ConfigFlow, OptionsFlow
 from homeassistant.core import callback
 from homeassistant.helpers import entity_registry as er
 
-from .const import (
-    CONF_ADDRESSES,
-    CONF_FILE_MB,
-    CONF_LOGGING,
-    CONF_OLD_FILES,
-    CONF_ONLY_UNKNOWN,
-    DEFAULT_FILE_MB,
-    DEFAULT_OLD_FILES,
-    DOMAIN,
-    NAME,
-)
+from .const import CONF_DAYS, CONF_DEBUG, CONF_LOGGING, DEFAULT_DAYS, DOMAIN, NAME
 
 
 class PyplejdBleLogConfigFlow(ConfigFlow, domain=DOMAIN):
@@ -50,16 +40,9 @@ class PyplejdBleLogOptionsFlow(OptionsFlow):
         schema = vol.Schema(
             {
                 **on_off,
-                vol.Required(CONF_ONLY_UNKNOWN, default=options.get(CONF_ONLY_UNKNOWN, False)): bool,
-                # a suggested value, not a default, so that the field can be emptied again
-                vol.Optional(
-                    CONF_ADDRESSES, description={"suggested_value": options.get(CONF_ADDRESSES, "")}
-                ): str,
-                vol.Required(CONF_FILE_MB, default=options.get(CONF_FILE_MB, DEFAULT_FILE_MB)): vol.All(
-                    vol.Coerce(int), vol.Range(min=1, max=100)
-                ),
-                vol.Required(CONF_OLD_FILES, default=options.get(CONF_OLD_FILES, DEFAULT_OLD_FILES)): vol.All(
-                    vol.Coerce(int), vol.Range(min=1, max=20)
+                vol.Required(CONF_DEBUG, default=options.get(CONF_DEBUG, False)): bool,
+                vol.Required(CONF_DAYS, default=options.get(CONF_DAYS, DEFAULT_DAYS)): vol.All(
+                    vol.Coerce(int), vol.Range(min=1, max=30)
                 ),
             }
         )

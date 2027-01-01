@@ -1,51 +1,47 @@
 # pyplejd-ble-log
 
-A Home Assistant integration that writes the Bluetooth messages of [pyplejd](https://github.com/thomasloven/pyplejd)
-to a file, to find out what happened in the Plejd mesh before a light changed.
+A Home Assistant integration that keeps the Bluetooth messages of [pyplejd](https://github.com/thomasloven/pyplejd)
+and shows them on a page of its own, **Plejd BLE** in the sidebar, to learn what happens in the Plejd mesh.
 
 It needs an integration that connects to the mesh with pyplejd, such as
 [hass-plejd](https://github.com/thomasloven/hass-plejd). Without one the log stays empty. It only reads pyplejd's
-debug messages: it opens no Bluetooth connection and sends nothing.
+debug messages: it opens no Bluetooth connection and sends nothing. It shows what pyplejd receives and sends over
+that connection, which may not be everything the Plejd app exchanges with a device.
 
 ## Install
 
 1. HACS > menu > Custom repositories: add `https://github.com/Phiplex/pyplejd-ble-log`, type Integration.
 2. Download **pyplejd BLE log** and restart Home Assistant.
-3. Settings > Devices & services > Add integration > **pyplejd BLE log**.
+3. Settings > Devices & services > Add integration > **pyplejd BLE log** (not needed when updating).
 
-No line in `configuration.yaml` and no debug setting is needed.
+## The page (administrators only)
 
-## Use
+- Newest first: time, the message in words with name and room, and the raw hex. Tap a message to see it byte by byte.
+- Filters: kind of row (received, sent by Home Assistant, state checks, debug lines, notes), address, message kind,
+  search, only unknown, time window. **Fold repeats** gathers identical reports within 5 minutes.
+- **Live** adds new messages every few seconds. It pauses while a message is open, and while searching.
+- **Mark now** puts a note of your own in the list, at the moment you tapped.
+- **Export** gives the time window as text: everything in it, or only what the filters show. The line count is
+  shown first. **Download**, or **Copy** where a download does not work. At most 50,000 lines.
 
-- **Switch** `switch.pyplejd_ble_logging`: on writes to the file; off stops and restores pyplejd's normal logging.
-  Files are kept, and the position is remembered after a restart.
-- The same on/off is under **Configure** on the integration (**Logging on**, then Submit).
-- **Log only unknown messages** (under **Configure**): keeps only received messages whose command number is
-  neither named in pyplejd nor the clock (`001b`), one line each, plus warnings. A known command with contents
-  that are not decoded yet (for example in a sensor report, `0420`) is not kept.
-- **Also log everything from these addresses** (under **Configure**, for example `185, 186`): with "only unknown"
-  on, keeps every message from these mesh addresses too. Use it for devices pyplejd cannot read yet, whose
-  messages use a known command number.
-- **File**: `/config/pyplejd_ble.log`, with older ones `pyplejd_ble.log.1`, `.2` and so on.
-- **Size**: 5 MB per file and 5 older files by default (about 30 MB). The oldest is deleted when a new one starts.
-  Change it with **Configure** on the integration.
-- While logging is on, pyplejd's Bluetooth debug lines do not appear in Home Assistant's own log.
-  Warnings and errors still do.
+## Settings (Configure on the integration)
 
-Show one minute:
+- **Logging on**: also the switch `switch.pyplejd_ble_logging`. The position is remembered after a restart.
+- **Also keep pyplejd's debug lines** (off by default): connection events, pyplejd's own comments and the like.
+  Warnings are always kept.
+- **Days to keep**: 7 by default, 1-30. Never more than a million rows.
 
-    grep -h "^2026-12-31 10:44" /config/pyplejd_ble.log* | sort
+The messages are in `/config/pyplejd_ble.db` (SQLite). While logging is on, pyplejd's debug lines do not appear in
+Home Assistant's own log; warnings and errors still do.
 
-## Reading a `lastdata` line
+## Updating from 1.x
 
-The hex string is: address (2 characters), `01`, type (2), command (4), data.
+The text file is no longer written; old `pyplejd_ble.log*` files stay until you delete them. The 1.x settings for
+file size, "only unknown" and extra addresses are gone: everything is kept, and you filter on the page.
 
-| Command | Meaning |
-|---|---|
-| `0016` | Button: input address, button, ..., state. Last byte `00` = release, otherwise press (wired: `01`) |
-| `0021` | Scene or schedule |
-| `0097` / `0098` | Output on/off, level |
-| `0420` | Sensor report |
-| `001b` | Clock |
+## Words and their certainty
 
-`Write:` lines are commands sent by Home Assistant.
+The explanations are copied from [hass-plejd-panel](https://github.com/Phiplex/hass-plejd-panel). Names marked
+"from another project, not confirmed" come from [8408323/ha-plejd](https://github.com/8408323/ha-plejd).
+
+Tests: `pip install -r requirements_test.txt && pytest`

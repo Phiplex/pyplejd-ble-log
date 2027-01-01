@@ -3,16 +3,22 @@
     "step": {
       "user": {
         "title": "pyplejd BLE log",
-        "description": "Writes pyplejd's Bluetooth messages to pyplejd_ble.log in the Home Assistant config folder."
+        "description": "Stores pyplejd's Bluetooth messages and adds the Plejd BLE page to the sidebar."
       }
     },
-    "abort": { "single_instance_allowed": "Already added." }
+    "abort": {
+      "single_instance_allowed": "Already added."
+    }
   },
   "options": {
     "step": {
       "init": {
         "title": "Logging",
-        "data": { "logging": "Logging on", "only_unknown": "Log only unknown messages", "addresses": "Also log everything from these addresses", "file_mb": "Size of one file (MB)", "old_files": "Number of older files to keep" }
+        "data": {
+          "logging": "Logging on",
+          "debug_lines": "Also keep pyplejd's debug lines",
+          "days": "Days to keep (1-30)"
+        }
       }
     }
   }

@@ -1,0 +1,151 @@
+"""The messages and notes in a SQLite file. No Home Assistant code; every call here touches the disk."""
+
+from __future__ import annotations
+
+import logging
+import queue
+import sqlite3
+import threading
+import time
+from collections.abc import Iterator
+from contextlib import closing
+from typing import NamedTuple
+
+_LOGGER = logging.getLogger(__name__)
+_PRUNE_EVERY = 600.0
+
+
+class Row(NamedTuple):
+    ts: float  # seconds since 1970
+    kind: str  # rx, tx, state, debug, mark (logging on/off), note
+    hex: str
+    address: int | None
+    command: int | None
+    text: str  # debug lines and notes
+
+
+class Stored(NamedTuple):
+    id: int
+    ts: float
+    kind: str
+    hex: str
+    address: int | None
+    command: int | None
+    text: str
+
+
+class Store:
+    """Rows are written by a thread of its own, so that Home Assistant is never held up by the disk."""
+
+    def __init__(self, path: str, days: int, max_rows: int) -> None:
+        self.path = path
+        self._keep = days * 86400
+        self._max_rows = max_rows
+        self._queue: queue.SimpleQueue = queue.SimpleQueue()
+        self._thread: threading.Thread | None = None
+
+    def _open(self) -> sqlite3.Connection:
+        db = sqlite3.connect(self.path, timeout=30)
+        db.execute("PRAGMA journal_mode=WAL")
+        db.execute("PRAGMA synchronous=NORMAL")
+        return db
+
+    def start(self) -> None:
+        with closing(self._open()) as db, db:
+            db.execute(
+                "CREATE TABLE IF NOT EXISTS log (id INTEGER PRIMARY KEY, ts REAL NOT NULL, kind TEXT NOT NULL,"
+                " hex TEXT NOT NULL, address INTEGER, command INTEGER, text TEXT NOT NULL)"
+            )
+            db.execute("CREATE INDEX IF NOT EXISTS log_ts ON log (ts)")
+        self._thread = threading.Thread(target=self._write, name="pyplejd_ble_log", daemon=True)
+        self._thread.start()
+
+    def stop(self) -> None:
+        if self._thread:
+            self._queue.put(None)
+            self._thread.join(timeout=30)
+            self._thread = None
+
+    def add(self, row: Row) -> None:
+        self._queue.put(row)
+
+    def flush(self) -> None:
+        """Wait until everything added so far is on disk."""
+        done = threading.Event()
+        self._queue.put(done)
+        done.wait(timeout=30)
+
+    def _write(self) -> None:
+        pruned = 0.0
+        stopping = False
+        with closing(self._open()) as db:
+            while not stopping:
+                items = [self._queue.get()]
+                time.sleep(0.2)  # collect a burst into one commit
+                while not self._queue.empty():
+                    items.append(self._queue.get())
+                stopping = None in items
+                rows = [i for i in items if isinstance(i, Row)]
+                try:
+                    with db:
+                        db.executemany(
+                            "INSERT INTO log (ts, kind, hex, address, command, text) VALUES (?, ?, ?, ?, ?, ?)", rows
+                        )
+                        if time.monotonic() - pruned > _PRUNE_EVERY or not pruned:
+                            pruned = time.monotonic()
+                            self._prune(db)
+                except sqlite3.Error:
+                    _LOGGER.warning("Could not write to %s", self.path, exc_info=True)
+                for item in items:
+                    if isinstance(item, threading.Event):
+                        item.set()
+
+    def _prune(self, db: sqlite3.Connection) -> None:
+        # Notes age out with the messages they explain.
+        db.execute("DELETE FROM log WHERE ts < ?", (time.time() - self._keep,))
+        db.execute("DELETE FROM log WHERE id <= (SELECT MAX(id) FROM log) - ?", (self._max_rows,))
+
+    def select(
+        self,
+        *,
+        start: float | None = None,
+        end: float | None = None,
+        kinds: list[str] | None = None,
+        address: int | None = None,
+        command: int | None = None,
+        before: tuple[float, int] | None = None,
+        newest_first: bool = True,
+    ) -> Iterator[Stored]:
+        """Rows that fit. `before` continues a newest-first list after the row with that (ts, id)."""
+        where, args = [], []
+        # Notes are the user's own marks: the message filters never hide them.
+        address_is, command_is = "(address = ? OR kind = 'note')", "(command = ? OR kind = 'note')"
+        for clause, value in (("ts >= ?", start), ("ts <= ?", end), (address_is, address), (command_is, command)):
+            if value is not None:
+                where.append(clause)
+                args.append(value)
+        if kinds is not None:
+            where.append(f"kind IN ({','.join('?' * len(kinds))})")
+            args.extend(kinds)
+        if before is not None:
+            where.append("(ts, id) < (?, ?)")
+            args.extend(before)
+        order = "DESC" if newest_first else "ASC"
+        sql = "SELECT id, ts, kind, hex, address, command, text FROM log"
+        if where:
+            sql += " WHERE " + " AND ".join(where)
+        with closing(self._open()) as db:
+            for found in db.execute(f"{sql} ORDER BY ts {order}, id {order}", args):
+                yield Stored(*found)
+
+    def seen(self) -> tuple[list[int], list[int]]:
+        """The addresses and command numbers that occur, for the filters."""
+        with closing(self._open()) as db:
+            return tuple(
+                [r[0] for r in db.execute(f"SELECT DISTINCT {col} FROM log WHERE {col} IS NOT NULL ORDER BY {col}")]
+                for col in ("address", "command")
+            )
+
+    def delete_note(self, row_id: int) -> None:
+        with closing(self._open()) as db, db:
+            db.execute("DELETE FROM log WHERE id = ? AND kind = 'note'", (row_id,))
