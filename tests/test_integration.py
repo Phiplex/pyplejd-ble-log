@@ -183,3 +183,11 @@ def test_devices_without_outputs_are_named():
     assert site.target(7) == "Gateway (GWY-01)"
     assert site.target(190) == "address 190 (not in site data)"
     assert "address 190 (not in site data)" == words.anatomy(site, "rx", bytes.fromhex("be0110009801"))[0][0][1]
+
+
+def test_schedules_are_told_from_scenes():
+    site = book.AddressBook({})
+    site.add({"devices": [], "sceneIndex": {"a": 3, "b": 34},
+              "scenes": [{"sceneId": "a", "title": "Mine", "settings": '{"SceneType":"CreatedByUser"}'},
+                         {"sceneId": "b", "title": "Auto", "settings": '{"SceneType":"TimeEventScene"}'}]})
+    assert site.schedules == {34} and set(site.scenes) == {3, 34}

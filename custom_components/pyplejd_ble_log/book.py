@@ -6,6 +6,7 @@ and may change with an update, so unknown things are shown by number instead of 
 
 from __future__ import annotations
 
+import json
 import re
 from typing import Any
 
@@ -19,6 +20,14 @@ _SHAPE_ERRORS = (AttributeError, KeyError, TypeError, ValueError)
 # start of the model name -> what that is, for devices that have no name
 _MODELS = {"WPH": "Wireless button", "WRT": "Rotary button", "WSW": "Weather sensor", "WMS": "Motion sensor",
            "GWY": "Gateway"}
+
+
+def _scene_type(scene: dict[str, Any]) -> str:
+    """Who made the scene: "CreatedByUser", or the kind of schedule it belongs to."""
+    try:
+        return json.loads(scene.get("settings") or "{}").get("SceneType") or ""
+    except _SHAPE_ERRORS:
+        return ""
 
 
 def entity_names(hass: HomeAssistant) -> dict[str, str]:
@@ -55,6 +64,7 @@ class AddressBook:
         self.titles: dict[str, str] = {}  # deviceId -> title
         self.homes: dict[str, str] = {}  # deviceId -> Plejd room
         self.scenes: dict[int, tuple[str, set[int]]] = {}  # scene index -> name, addresses of its outputs
+        self.schedules: set[int] = set()  # scene numbers that belong to a schedule
         self.devices: dict[int, str] = {}  # device address -> name, or what kind of device it is
 
     def add(self, raw: dict[str, Any]) -> None:
@@ -91,6 +101,8 @@ class AddressBook:
                         if uid.startswith(f"{step.get('deviceId')}:O:") and step.get("output") in (None, int(uid[-1])):
                             lamps.add(address)
             self.scenes[index] = (f"“{scene.get('title')}”", lamps)
+            if _scene_type(scene) in ("TimeEventScene", "AstroEventScene"):
+                self.schedules.add(index)
 
         self._add_devices(raw)
 

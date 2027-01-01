@@ -141,7 +141,9 @@ class PyplejdBleLogPage extends HTMLElement {
       this._picker("addresses", "All addresses", "addresses", () => this._addressGroups()),
       this._picker("commands", "All message kinds", "message kinds", () => [["", this._seenLists.commands.map(
         ([command, name]) => [command, name, this._tag(command)])]]),
-      this._picker("scenes", "No scene filter", "scenes", () => [["", this._seenLists.scenes]]),
+      this._picker("scenes", "No scene filter", "scenes", () => [[false, "Scenes"], [true, "Schedules"]].map(
+        ([scheduled, heading]) => [heading,
+        this._seenLists.scenes.filter((s) => s[2] === scheduled).map(([number, name]) => [number, name])])),
     ];
     this._picks[2].extra = () => el("label", {}, el("input", { type: "checkbox", checked: f.follow,
       onchange: (ev) => { f.follow = ev.target.checked; this._reload(); } }), "Also their outputs\u2019 reports within 5 s");

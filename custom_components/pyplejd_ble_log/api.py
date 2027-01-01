@@ -180,7 +180,8 @@ async def ws_seen(hass, connection, msg) -> None:
         addresses, commands = reader.store.seen()
         return {
             "addresses": [[a, *_listed(reader.book, a)] for a in addresses],
-            "scenes": sorted(([n, name.strip("“”")] for n, (name, _) in reader.book.scenes.items()),
+            "scenes": sorted(([n, name.strip("“”"), n in reader.book.schedules]
+                              for n, (name, _) in reader.book.scenes.items()),
                              key=lambda scene: scene[1].casefold()),
             "commands": [[c, f"0x{c:04x} {words.command_name(c)}"] for c in commands],
         }
