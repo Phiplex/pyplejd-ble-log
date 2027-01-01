@@ -6,6 +6,7 @@ and may change with an update, so unknown things are shown by number instead of 
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from homeassistant.core import HomeAssistant
@@ -15,6 +16,9 @@ from homeassistant.helpers import entity_registry as er
 
 PLEJD = "plejd"  # thomasloven/hass-plejd
 _SHAPE_ERRORS = (AttributeError, KeyError, TypeError, ValueError)
+# start of the model name -> what that is, for devices that have no name
+_MODELS = {"WPH": "Wireless button", "WRT": "Rotary button", "WSW": "Weather sensor", "WMS": "Motion sensor",
+           "GWY": "Gateway"}
 
 
 def entity_names(hass: HomeAssistant) -> dict[str, str]:
@@ -50,7 +54,8 @@ class AddressBook:
         self.rooms: dict[int, str] = {}
         self.titles: dict[str, str] = {}  # deviceId -> title
         self.homes: dict[str, str] = {}  # deviceId -> Plejd room
-        self.scenes: dict[int, tuple[str, set[int]]] = {}  # scene index -> name, addresses of its lamps
+        self.scenes: dict[int, tuple[str, set[int]]] = {}  # scene index -> name, addresses of its outputs
+        self.devices: dict[int, str] = {}  # device address -> name, or what kind of device it is
 
     def add(self, raw: dict[str, Any]) -> None:
         self.titles.update({d["deviceId"]: d.get("title") or "" for d in raw.get("devices") or []})
@@ -87,6 +92,34 @@ class AddressBook:
                             lamps.add(address)
             self.scenes[index] = (f"“{scene.get('title')}”", lamps)
 
+        self._add_devices(raw)
+
+    def _add_devices(self, raw: dict[str, Any]) -> None:
+        models: dict[str, str] = {}
+        for device in [*(raw.get("plejdDevices") or []), *(raw.get("gateways") or [])]:
+            if not isinstance(device, dict):
+                continue
+            firmware = next((v for v in (device.get("firmwareObject"), device.get("firmware"))
+                             if isinstance(v, dict)), {})
+            models[device.get("deviceId")] = firmware.get("notes") or ""
+        gateways = {g.get("deviceId") for g in raw.get("gateways") or [] if isinstance(g, dict)}
+        for device_id, address in (raw.get("deviceAddress") or {}).items():
+            model = models.get(device_id) or ("GWY-01" if device_id in gateways else "")
+            name = self.titles.get(device_id) or self._from_inputs(device_id)
+            if name and " · " not in name and (room := self.homes.get(device_id)):
+                name = f"{name} · {room}"
+            if not name:
+                kind = _MODELS.get(model[:3], "Device")
+                name = f"{kind} ({model})" if model else "Device without a name"
+            self.devices[address] = name
+
+    def _from_inputs(self, device_id: str) -> str:
+        """A device without outputs has its name on its inputs: "Name 2 · Room" -> "Name · Room"."""
+        for uid, name in sorted(self.names.items()):
+            if uid.startswith(f"{device_id}:I:"):
+                return re.sub(r" \d+(?= · |$)", "", name)
+        return ""
+
     def _name(self, uid: str) -> str:
         if uid in self.names:
             return self.names[uid]
@@ -99,17 +132,26 @@ class AddressBook:
     def listens(self, uid: str) -> set[int]:
         return self.groups.get(uid, set())
 
-    def target(self, address: int) -> str:
-        lamps = [uid for uid, listed in self.groups.items() if address in listed]
-        if address in self.inputs and (len(lamps) != 1 or lamps[0] != self.outputs.get(address)):
-            return f"the group of {self._name(self.inputs[address])} ({len(lamps)} light{'' if len(lamps) == 1 else 's'})"
+    def lookup(self, address: int) -> tuple[str, str]:
+        """What kind of address it is ("output", "room", "group", "device" or "other") and its name."""
+        outputs = [uid for uid, listed in self.groups.items() if address in listed]
+        count = f"{len(outputs)} output{'' if len(outputs) == 1 else 's'}"
+        if address in self.inputs and (len(outputs) != 1 or outputs[0] != self.outputs.get(address)):
+            return "group", f"the group of {self._name(self.inputs[address])} ({count})"
         if address in self.outputs:
-            return self._name(self.outputs[address])
+            return "output", self._name(self.outputs[address])
         if address in self.rooms:
-            return f"room {self.rooms[address]}"
+            return "room", f"room {self.rooms[address]}"
         if address in self.inputs:
-            return self._name(self.inputs[address])
-        return f"group {address} ({len(lamps)} lights)" if lamps else f"address {address}"
+            return "device", self._name(self.inputs[address])
+        if address in self.devices:
+            return "device", self.devices[address]
+        if outputs:
+            return "group", f"group {address} ({count})"
+        return "other", f"address {address} (not in site data)"
+
+    def target(self, address: int) -> str:
+        return self.lookup(address)[1]
 
     def sensor(self, address: int) -> str:
         """The sender of sensor data: the sensor's input rather than the lamps listening to it."""
@@ -118,7 +160,8 @@ class AddressBook:
     def button(self, device_address: int, number: int) -> str:
         if found := self.buttons.get((device_address, number)):
             return self._name(found[0])
-        return f"Input {number + 1} at address {device_address}"
+        where = self.devices.get(device_address, f"address {device_address}")
+        return f"Input {number + 1} at {where}"
 
     def button_addresses(self, device_address: int, number: int) -> set[int]:
         group = self.buttons.get((device_address, number), ("", None))[1]

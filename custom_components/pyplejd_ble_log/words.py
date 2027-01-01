@@ -107,7 +107,7 @@ def _sentence(book: AddressBook, kind: str, to: int, type_: int, command: int, p
         return f"{_COMMANDS[command].capitalize()}, {who}"
     if command in _GUESSED:
         return f"{_GUESSED[command].capitalize()}, {who} (0x{command:04x}, {_UNCONFIRMED})"
-    named = "" if who == f"address {to}" else f" ({who})"
+    named = f" ({who.removeprefix(f'address {to} (').rstrip(')') if who.startswith(f'address {to} (') else who})"
     return f"Message of unknown type 0x{command:04x}, address {to}{named}"
 
 
@@ -129,7 +129,8 @@ def anatomy(book: AddressBook, kind: str, data: bytes) -> tuple[list[list[str]],
 
     if kind == "state":
         if len(data) >= 7:
-            take(1, f"address {data[0]}: {book.target(data[0])}")
+            name = book.target(data[0])
+            take(1, name if name.startswith(f"address {data[0]} (") else f"address {data[0]}: {name}")
             take(1, "state: " + ("on" if data[1] else "off"))
             take(3, "meaning not known")
             take(1, "decimals of the level (not used by Home Assistant)")
@@ -151,7 +152,8 @@ def anatomy(book: AddressBook, kind: str, data: bytes) -> tuple[list[list[str]],
         address = book.sensor(to)
     else:
         address = "everyone" if to == 0 else book.target(to)
-    take(1, f"address {to}: {address}")
+    known = not address.startswith(f"address {to} (")
+    take(1, f"address {to}: {address}" if known else address)
     take(1, "version")
     take(1, "message type" + _TYPES.get(data[2], ""))
     take(2, f"command 0x{command:04x}: {command_name(command)}")
@@ -169,7 +171,8 @@ def anatomy(book: AddressBook, kind: str, data: bytes) -> tuple[list[list[str]],
         if len(payload) >= 3:
             fields[-2].append(level_note(payload[1:3]))
     elif command == 0x0016 and len(payload) >= 2:
-        take(1, f"the button's device: address {payload[0]}")
+        device = book.devices.get(payload[0])
+        take(1, f"the button's device: address {payload[0]}" + (f", {device}" if device else ""))
         take(1, f"input number {payload[1]} ({book.button(payload[0], payload[1])})")
         if len(payload) >= 5:
             take(len(rest) - 1, "extra bytes from a wireless button (maybe battery)")
@@ -182,6 +185,11 @@ def anatomy(book: AddressBook, kind: str, data: bytes) -> tuple[list[list[str]],
             f"Bits 0-6 = {scene}: scene number."
         )
         take(1, f"scene byte: {book.scene(scene)[0]}, {'off' if off else 'on'}")
+        if members := book.scene(scene)[1]:
+            bits.append("Outputs in the scene (from site data):")
+            bits.extend(f"  {address}: {book.target(address)}" for address in sorted(members))
+        else:
+            bits.append("Outputs in the scene: not known from the site data.")
         if to == 2 and len(payload) >= 4:
             take(2, "unknown")
             started = {1: "an input", 2: "a schedule"}.get(rest[0], "not known") if rest else ""

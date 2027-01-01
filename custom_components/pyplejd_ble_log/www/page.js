@@ -42,6 +42,8 @@ input.kind:checked{background:var(--c) url("data:image/svg+xml,%3Csvg xmlns='htt
   background:var(--card-background-color,#fff);border:1px solid var(--divider-color,#ddd);border-radius:10px;
   box-shadow:0 4px 16px rgba(0,0,0,.2);padding:4px 12px}
 .pick label{display:flex;padding:7px 0}
+.pick .head{font-weight:500;margin-top:8px;border-top:1px solid var(--divider-color,#eee);padding-top:6px}
+.pick>summary{max-width:70vw;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .state .what>div:first-child,.debug .what,.mark .what{color:var(--secondary-text-color,#666)}
 .note{background:rgba(255,193,7,.18)}
 .unknown .what>div:first-child{font-weight:600}
@@ -95,7 +97,7 @@ class PyplejdBleLogPage extends HTMLElement {
     this._items = [];
     this._more = null;
     this._open = null;
-    this._filters = { kinds: KINDS.filter((k) => k[2]).map((k) => k[0]), address: null, commands: [],
+    this._filters = { kinds: KINDS.filter((k) => k[2]).map((k) => k[0]), addresses: [], commands: [], scenes: [], follow: false,
       unknown: false, search: "", from: "", to: "", fold: true, live: true };
     this._request = 0;
     this._ticks = 0;
@@ -116,7 +118,7 @@ class PyplejdBleLogPage extends HTMLElement {
       const f = this._filters; // a search looks through many rows, so it is not repeated by itself
       if (f.live && !f.search && !f.unknown && this._open === null && !this._older && !f.to && !document.hidden) this._load(true);
       // new addresses and message kinds, but not while a list is being picked from
-      if (++this._ticks % 20 === 0 && this.shadowRoot.activeElement?.tagName !== "SELECT" && !this._pick.open) this._seen();
+      if (++this._ticks % 20 === 0 && !this._picks.some((p) => p.node.open)) this._seen();
     }, 3000);
   }
 
@@ -126,7 +128,7 @@ class PyplejdBleLogPage extends HTMLElement {
 
   _query() {
     const f = this._filters;
-    return { kinds: [...f.kinds, "mark"], address: f.address, commands: f.commands,
+    return { kinds: [...f.kinds, "mark"], addresses: f.addresses, commands: f.commands, scenes: f.scenes, follow: f.follow,
       unknown: f.unknown, search: f.search, start: iso(f.from), end: iso(f.to, true) };
   }
 
@@ -134,13 +136,19 @@ class PyplejdBleLogPage extends HTMLElement {
     const f = this._filters;
     const change = (apply) => (ev) => { apply(ev.target); this._open = null; this._older = false; this._load(); };
     this._menu = el("ha-menu-button", { hass: this._hass, narrow: this._narrow });
-    this._address = el("select", { onchange: change((t) => { f.address = t.value === "" ? null : Number(t.value); }) });
-    this._picked = el("summary", {}, "All message kinds");
-    this._choices = el("div");
-    this._pick = el("details", { className: "pick" }, this._picked, this._choices);
-    this._seenCommands = [];
-    // a tap anywhere else closes the list
-    this.shadowRoot.addEventListener("click", (ev) => { if (!ev.composedPath().includes(this._pick)) this._pick.open = false; });
+    this._seenLists = { addresses: [], commands: [], scenes: [] };
+    this._picks = [
+      this._picker("addresses", "All addresses", "addresses", () => this._addressGroups()),
+      this._picker("commands", "All message kinds", "message kinds", () => [["", this._seenLists.commands.map(
+        ([command, name]) => [command, name, this._tag(command)])]]),
+      this._picker("scenes", "No scene filter", "scenes", () => [["", this._seenLists.scenes]]),
+    ];
+    this._picks[2].extra = () => el("label", {}, el("input", { type: "checkbox", checked: f.follow,
+      onchange: (ev) => { f.follow = ev.target.checked; this._reload(); } }), "Also their outputs\u2019 reports within 5 s");
+    // a tap anywhere else closes an open list
+    this.shadowRoot.addEventListener("click", (ev) => {
+      for (const p of this._picks) if (!ev.composedPath().includes(p.node)) p.node.open = false;
+    });
     this._from = el("input", { type: "datetime-local", step: 1, onchange: change((t) => { f.from = t.value; this._count(); }) });
     this._to = el("input", { type: "datetime-local", step: 1, onchange: change((t) => { f.to = t.value; this._count(); }) });
     const check = (label, checked, onchange) => el("label", {}, el("input", { type: "checkbox", checked, onchange }), label);
@@ -171,7 +179,7 @@ class PyplejdBleLogPage extends HTMLElement {
           node.firstChild.style.setProperty("--c", color);
           return node;
         })),
-      el("div", { className: "card line" }, this._address, this._pick,
+      el("div", { className: "card line" }, ...this._picks.map((p) => p.node),
         el("input", { type: "search", placeholder: "Search words or hex",
           onchange: change((t) => { f.search = t.value; }) }),
         check("Only unknown", false, change((t) => { f.unknown = t.checked; })),
@@ -184,37 +192,51 @@ class PyplejdBleLogPage extends HTMLElement {
 
   async _seen() {
     try {
-      const seen = await this._ws("seen");
-      const fill = (select, all, pairs) => select.replaceChildren(el("option", { value: "" }, all),
-        ...pairs.map(([value, label]) => el("option", { value: String(value) }, label)));
-      fill(this._address, "All addresses", seen.addresses.map(([a, name]) => [a, `${a}: ${name}`]));
-      this._seenCommands = seen.commands;
-      this._showChoices();
-      this._address.value = this._filters.address ?? "";
+      this._seenLists = await this._ws("seen");
+      for (const picker of this._picks) picker.show();
     } catch (err) { this._fail(err); }
   }
 
-  _showChoices() {
-    const f = this._filters;
-    const names = new Map(this._seenCommands);
-    for (const command of f.commands) if (!names.has(command)) names.set(command, tag(command)[0]);
-    const choose = (commands) => {
-      f.commands = commands;
-      this._showChoices();
-      this._open = null;
-      this._older = false;
-      this._load();
-      this._count();
+  _reload() {
+    this._open = null;
+    this._older = false;
+    this._load();
+    this._count();
+  }
+
+  _addressGroups() {
+    return [["output", "Outputs"], ["room", "Rooms"], ["group", "Input groups"], ["device", "Buttons and sensors"],
+      ["other", "Other"]].map(([group, heading]) => [heading, this._seenLists.addresses
+        .filter((a) => a[1] === group).map(([address, , name]) => [address, `${address}: ${name}`])]);
+  }
+
+  // A drop-down list of check boxes; nothing ticked means everything. `groups()` gives [heading, [value, name, tag]].
+  _picker(key, all, noun, groups) {
+    const summary = el("summary", {}, all), list = el("div");
+    const picker = { node: el("details", { className: "pick" }, summary, list), extra: null };
+    picker.show = () => {
+      const chosen = this._filters[key];
+      const choose = (values) => { this._filters[key] = values; picker.show(); this._reload(); };
+      const option = (checked, onchange, ...label) =>
+        el("label", {}, el("input", { type: "checkbox", checked, onchange }), ...label);
+      const names = new Map();
+      const rows = [option(!chosen.length, () => choose([]), all)];
+      for (const [heading, options] of groups()) {
+        if (heading && options.length) rows.push(el("div", { className: "head" }, heading));
+        for (const [value, name, tag] of options) {
+          names.set(value, name);
+          rows.push(option(chosen.includes(value), (ev) => choose(ev.target.checked
+            ? [...this._filters[key], value] : this._filters[key].filter((v) => v !== value)), ...(tag ? [tag] : []), name));
+        }
+      }
+      const top = list.scrollTop; // a long list stays where it was
+      list.replaceChildren(...(picker.extra ? [picker.extra()] : []), ...rows);
+      list.scrollTop = top;
+      summary.textContent = !chosen.length ? all
+        : chosen.length === 1 ? names.get(chosen[0]) ?? `1 ${noun}` : `${chosen.length} ${noun}`;
     };
-    const option = (checked, onchange, ...label) =>
-      el("label", {}, el("input", { type: "checkbox", checked, onchange }), ...label);
-    this._choices.replaceChildren(
-      option(!f.commands.length, () => choose([]), "All message kinds"),
-      ...[...names].sort((a, b) => a[0] - b[0]).map(([command, name]) => option(f.commands.includes(command),
-        (ev) => choose(ev.target.checked ? [...f.commands, command] : f.commands.filter((c) => c !== command)),
-        this._tag(command), name)));
-    this._picked.textContent = !f.commands.length ? "All message kinds"
-      : f.commands.length === 1 ? names.get(f.commands[0]) : `${f.commands.length} message kinds`;
+    picker.show();
+    return picker;
   }
 
   _tag(command) {
@@ -286,7 +308,9 @@ class PyplejdBleLogPage extends HTMLElement {
         el("div", { className: "what" },
           el("div", {}, tags && item.command !== null && item.command !== undefined ? this._tag(item.command) : null,
             item.kind === "note" ? `Note: ${item.text}` : item.text,
-            times > 1 ? el("span", { className: "muted" }, `  × ${times} since ${clock(new Date(oldest * 1000))}`) : null),
+            times > 1 ? el("span", { className: "muted" }, `  × ${times} since ${clock(new Date(oldest * 1000))}`
+              // the count goes on in rows that are not loaded yet
+              + (this._more && oldest - this._items[this._items.length - 1].ts <= 300 ? " or earlier" : "")) : null),
           item.hex ? el("div", { className: "hex" }, item.hex) : null)));
       if (open) rows.push(this._detail(item));
     }

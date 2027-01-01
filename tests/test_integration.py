@@ -96,9 +96,9 @@ async def test_messages_are_stored_read_and_exported(hass, hass_ws_client, caplo
 
     unknown = (await ask(client, "list", unknown=True))["items"]
     assert [x["kind"] for x in unknown] == ["note", "rx"]
-    assert [x["kind"] for x in (await ask(client, "list", address=51))["items"]] == ["note", "rx"]
+    assert [x["kind"] for x in (await ask(client, "list", addresses=[51]))["items"]] == ["note", "rx"]
     assert [x["text"] for x in (await ask(client, "list", search="order to", kinds=["rx"]))["items"]] == [texts[1]]
-    assert (await ask(client, "seen"))["addresses"][0] == [42, "Lamp · Hall"]
+    assert (await ask(client, "seen"))["addresses"][0] == [42, "output", "Lamp · Hall"]
     two = (await ask(client, "list", commands=[0x0097, 0x00C8]))["items"]
     assert [x["command"] for x in two] == [None, 0x00C8, 0x0097]  # the note is never hidden
     assert len((await ask(client, "list", commands=[]))["items"]) == 7
@@ -154,3 +154,32 @@ def test_old_rows_are_pruned(tmp_path):
 def test_unreadable_lines_are_kept_as_text():
     assert capture.rows(1.0, "Write: (oops)", False)[0].kind == "debug"
     assert words.describe(book.AddressBook({}), "rx", bytes.fromhex("000110002b")).startswith("Fault flags, everyone")
+
+
+async def test_scenes_and_their_reports(hass, hass_ws_client):
+    entry = await setup(hass)
+    client = await hass_ws_client(hass)
+    heard("020110002103000001")  # scene 3
+    heard("2a0110009801242500")
+    heard("000110002184")  # scene 4, off
+    got = (await ask(client, "list", scenes=[3]))["items"]
+    assert [x["hex"] for x in got] == ["020110002103000001"]
+    assert [x["hex"] for x in (await ask(client, "list", scenes=[4]))["items"]] == ["000110002184"]
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    store = Store(hass.config.path(DB_NAME), 7, 100)
+    store.start()
+    found = [r.hex for r in store.select(scenes={3: {42}}, follow=5, newest_first=False, kinds=["rx"])]
+    assert found == ["020110002103000001", "2a0110009801242500"]
+    store.stop()
+
+
+def test_devices_without_outputs_are_named():
+    site = book.AddressBook({"b:I:0": "Table button 1 · Kitchen"})
+    site.add({"devices": [], "deviceAddress": {"a": 196, "b": 199, "c": 7},
+              "plejdDevices": [{"deviceId": "a", "firmware": {"notes": "WPH-01-LC"}}],
+              "gateways": [{"deviceId": "c"}]})
+    assert site.target(196) == "Wireless button (WPH-01-LC)"
+    assert site.target(199) == "Table button · Kitchen"
+    assert site.target(7) == "Gateway (GWY-01)"
+    assert site.target(190) == "address 190 (not in site data)"
+    assert "address 190 (not in site data)" == words.anatomy(site, "rx", bytes.fromhex("be0110009801"))[0][0][1]

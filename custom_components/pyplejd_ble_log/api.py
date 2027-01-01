@@ -19,13 +19,16 @@ from .store import Row, Store, Stored
 
 KINDS = ("rx", "tx", "state", "debug", "mark", "note")
 EXPORT_MAX = 50000  # lines in one export
+FOLLOW = 5  # seconds after a scene in which its outputs' reports belong to it
 _SCAN_MAX = 20000  # rows looked at for one page of a search
 
 _FILTERS = {
     vol.Optional("start"): cv.string,
     vol.Optional("end"): cv.string,
     vol.Optional("kinds"): [vol.In(KINDS)],
-    vol.Optional("address"): vol.Any(None, vol.All(int, vol.Range(min=0, max=255))),
+    vol.Optional("addresses"): vol.All([vol.All(int, vol.Range(min=0, max=255))], vol.Length(max=256)),
+    vol.Optional("scenes"): vol.All([vol.All(int, vol.Range(min=0, max=127))], vol.Length(max=128)),
+    vol.Optional("follow", default=False): bool,
     vol.Optional("commands"): vol.All([vol.All(int, vol.Range(min=0, max=65535))], vol.Length(max=100)),
     vol.Optional("unknown", default=False): bool,
     vol.Optional("search", default=""): vol.All(str, vol.Length(max=100)),
@@ -51,7 +54,9 @@ class _Reader:
             "start": _time(msg.get("start")),
             "end": _time(msg.get("end")),
             "kinds": msg.get("kinds"),
-            "address": msg.get("address"),
+            "addresses": msg.get("addresses") or None,
+            "scenes": {n: self.book.scene(n)[1] for n in msg.get("scenes") or []} or None,
+            "follow": FOLLOW if msg.get("follow") else 0,
             "commands": msg.get("commands") or None,  # none chosen means all
         }
         self.unknown = msg.get("unknown", False)
@@ -67,6 +72,15 @@ class _Reader:
         if self.unknown and not words.unknown(row.command):
             return False
         return not self.search or self.search in f"{text} {row.hex}".lower()
+
+
+def _listed(book: books.AddressBook, address: int) -> tuple[str, str]:
+    """Group and name of an address, for the list to pick from."""
+    group, name = book.lookup(address)
+    if group == "other":
+        special = {0: "everyone", 1: "used by clock messages", 2: "used by scene messages"}
+        name = special.get(address, "unknown, not in site data")
+    return group, name
 
 
 def _item(reader: _Reader, row: Stored, text: str) -> dict[str, Any]:
@@ -165,7 +179,9 @@ async def ws_seen(hass, connection, msg) -> None:
     def job(reader: _Reader) -> dict[str, Any]:
         addresses, commands = reader.store.seen()
         return {
-            "addresses": [[a, reader.book.target(a)] for a in addresses],
+            "addresses": [[a, *_listed(reader.book, a)] for a in addresses],
+            "scenes": sorted(([n, name.strip("“”")] for n, (name, _) in reader.book.scenes.items()),
+                             key=lambda scene: scene[1].casefold()),
             "commands": [[c, f"0x{c:04x} {words.command_name(c)}"] for c in commands],
         }
 

@@ -35,6 +35,24 @@ class Stored(NamedTuple):
     text: str
 
 
+def _scene_clause(scenes: dict[int, set[int]], follow: float) -> tuple[str, list]:
+    """The scene messages (command 0x0021) of these scene numbers, and with `follow` also what their outputs
+    report during that many seconds afterwards. Notes always fit."""
+    any_of, args = ["kind = 'note'"], []
+    for number, outputs in scenes.items():
+        codes = [f"{number:02x}", f"{number | 0x80:02x}"]  # bit 7 means "off"
+        any_of.append("(command = 33 AND substr(hex, 11, 2) IN (?, ?))")
+        args.extend(codes)
+        if follow and outputs:
+            any_of.append(
+                f"(address IN ({','.join('?' * len(outputs))}) AND kind IN ('rx', 'state') AND EXISTS ("
+                "SELECT 1 FROM log AS s WHERE s.ts BETWEEN log.ts - ? AND log.ts AND s.command = 33"
+                " AND substr(s.hex, 11, 2) IN (?, ?)))"
+            )
+            args.extend([*sorted(outputs), follow, *codes])
+    return f"({' OR '.join(any_of)})", args
+
+
 class Store:
     """Rows are written by a thread of its own, so that Home Assistant is never held up by the disk."""
 
@@ -113,19 +131,27 @@ class Store:
         start: float | None = None,
         end: float | None = None,
         kinds: list[str] | None = None,
-        address: int | None = None,
+        addresses: list[int] | None = None,
         commands: list[int] | None = None,
+        scenes: dict[int, set[int]] | None = None,
+        follow: float = 0,
         before: tuple[float, int] | None = None,
         newest_first: bool = True,
     ) -> Iterator[Stored]:
         """Rows that fit. `before` continues a newest-first list after the row with that (ts, id)."""
         where, args = [], []
         # Notes are the user's own marks: the message filters never hide them.
-        address_is = "(address = ? OR kind = 'note')"
-        for clause, value in (("ts >= ?", start), ("ts <= ?", end), (address_is, address)):
+        for clause, value in (("ts >= ?", start), ("ts <= ?", end)):
             if value is not None:
                 where.append(clause)
                 args.append(value)
+        if addresses is not None:
+            where.append(f"(address IN ({','.join('?' * len(addresses))}) OR kind = 'note')")
+            args.extend(addresses)
+        if scenes is not None:
+            clause, values = _scene_clause(scenes, follow)
+            where.append(clause)
+            args.extend(values)
         if commands is not None:
             where.append(f"(command IN ({','.join('?' * len(commands))}) OR kind = 'note')")
             args.extend(commands)
