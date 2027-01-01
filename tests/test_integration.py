@@ -244,3 +244,20 @@ async def test_overview_and_variants(hass, hass_ws_client):
     assert (await ask(client, "overview", start="2100-01-01T00:00:00+00:00"))["kinds"] == []
     rows = (await ask(client, "list", addresses=[43], commands=[0x98], kinds=["rx", "tx"]))["items"]
     assert [x["hex"] for x in rows] == [other]
+
+
+async def test_not_understood(hass, hass_ws_client):
+    await setup(hass)
+    client = await hass_ws_client(hass)
+    # a sensor report with source 14 and a block of unknown type, a motion report, and a plain level report
+    odd, motion = "b901100420030e0f0b005e00f6", "ad0110042003031f0700b10f08460601"
+    for line in (odd, motion, "2a0110009801242500", "390102003800"):
+        heard(line)
+    items = {x["hex"]: x for x in (await ask(client, "list", kinds=["rx"]))["items"]}
+    assert items["2a0110009801242500"]["unclear"] == []
+    assert items[odd]["unclear"] == [6, 9, 10, 11, 12]  # the source's value and the unknown block's
+    assert 6 not in items[motion]["unclear"]  # motion is an explained source
+    assert any("value 3 (motion)" in field[1] for field in items[motion]["fields"])
+    kinds = {k["command"]: k for k in (await ask(client, "overview"))["kinds"]}
+    assert kinds[0x98]["unclear"] == 0 and kinds[0x38]["unclear"] == 1
+    assert {d["address"]: d["unclear"] for d in kinds[0x420]["devices"]}[0xB9] == 1

@@ -41,6 +41,8 @@ _GUESSED = {
 _UNCONFIRMED = "name from another project, not confirmed"
 _PACKAGES = {1: "white balance", 3: "source", 6: "light level (lux)", 7: "window control", 16: "channel",
              22: "battery", 24: "tilt"}
+# values of a data block that pyplejd explains; other values of these blocks are not understood
+_VALUES = {3: {1: "manual", 3: "motion", 8: "app"}, 6: {1: "below the limit", 2: "above the limit"}}
 _TYPES = {0x00: " (write)", 0x01: " (ack)", 0x02: ": read request", 0x03: ": reply to a read request",
           0x10: " (no reply wanted)"}
 
@@ -114,15 +116,23 @@ def _sentence(book: AddressBook, kind: str, to: int, type_: int, command: int, p
     return f"Message of unknown type 0x{command:04x}, address {to}{named}"
 
 
-def anatomy(book: AddressBook, kind: str, data: bytes) -> tuple[list[list[str]], list[str]]:
-    """Byte by byte as [hex, meaning] (some with a note to draw below), and notes about bytes read bit by bit."""
+def anatomy(book: AddressBook, kind: str, data: bytes) -> tuple[list[list[str]], list[str], list[int], list[int]]:
+    """Byte by byte as [hex, meaning] (some with a note to draw below), and notes about bytes read bit by bit.
+
+    Then the positions (from 0) of the bytes that are not understood, and of those explained only by an unconfirmed guess.
+    """
+    unclear: list[int] = []
+    guessed: list[int] = []
     fields: list[list[str]] = []
     bits: list[str] = []
     rest = data
 
-    def take(count: int, meaning: str) -> None:
+    def take(count: int, meaning: str, into: list[int] | None = None) -> None:
         nonlocal rest
         if rest:
+            if into is not None:
+                start = len(data) - len(rest)
+                into.extend(range(start, start + len(rest[:count])))
             fields.append([rest[:count].hex(" "), meaning])
             rest = rest[count:]
 
@@ -135,15 +145,15 @@ def anatomy(book: AddressBook, kind: str, data: bytes) -> tuple[list[list[str]],
             name = book.target(data[0])
             take(1, name if name.startswith(f"address {data[0]} (") else f"address {data[0]}: {name}")
             take(1, "state: " + ("on" if data[1] else "off"))
-            take(3, "meaning not known")
+            take(3, "meaning not known", unclear)
             take(1, "decimals of the level (not used by Home Assistant)")
             take(1, f"level, main part: {data[6]} of 255 = {round(data[6] * 100 / 255)}%")
             fields[-2].append(level_note(data[5:7]))
         if rest:
-            take(len(rest), "meaning not known")
-        return fields, bits
+            take(len(rest), "meaning not known", unclear)
+        return fields, bits, unclear, guessed
     if len(data) < 5:
-        return [[data.hex(" "), "too short to read"]], bits
+        return [[data.hex(" "), "too short to read"]], bits, list(range(len(data))), guessed
 
     to, command = data[0], int.from_bytes(data[3:5], "big")
     payload = data[5:]
@@ -159,7 +169,7 @@ def anatomy(book: AddressBook, kind: str, data: bytes) -> tuple[list[list[str]],
     take(1, f"address {to}: {address}" if known else address)
     take(1, "version")
     take(1, "message type" + _TYPES.get(data[2], ""))
-    take(2, f"command 0x{command:04x}: {command_name(command)}")
+    take(2, f"command 0x{command:04x}: {command_name(command)}", guessed if command in _GUESSED else None)
 
     if data[2] == 0x02:
         pass  # a read request's data says what is asked for, not a state
@@ -178,7 +188,7 @@ def anatomy(book: AddressBook, kind: str, data: bytes) -> tuple[list[list[str]],
         take(1, f"the button's device: address {payload[0]}" + (f", {device}" if device else ""))
         take(1, f"input number {payload[1]} ({book.button(payload[0], payload[1])})")
         if len(payload) >= 5:
-            take(len(rest) - 1, "extra bytes from a wireless button (maybe battery)")
+            take(len(rest) - 1, "extra bytes from a wireless button (maybe battery)", guessed)
         if rest:
             take(1, "released" if rest[0] == 0 else "pressed")
     elif command == 0x0021 and payload:
@@ -194,9 +204,9 @@ def anatomy(book: AddressBook, kind: str, data: bytes) -> tuple[list[list[str]],
         else:
             bits.append("Outputs in the scene: not known from the site data.")
         if to == 2 and len(payload) >= 4:
-            take(2, "unknown")
+            take(2, "unknown", unclear)
             started = {1: "an input", 2: "a schedule"}.get(rest[0], "not known") if rest else ""
-            take(1, f"started by: {started}")
+            take(1, f"started by: {started}", unclear if started == "not known" else None)
     elif command == 0x001B and len(payload) >= 4 and kind == "rx":
         seconds = int.from_bytes(payload[:4], "little")
         take(4, f"time: {datetime.fromtimestamp(seconds, UTC):%Y-%m-%d %H:%M:%S} (the mesh's local time)")
@@ -216,7 +226,12 @@ def anatomy(book: AddressBook, kind: str, data: bytes) -> tuple[list[list[str]],
                 f"Bits 0-3 = {head & 0x0F}: " + (f"type {number}." if start == 1 else f"type is 15 + next byte = {number}.")
             )
             take(start, f"header of a data block, type {number}: {name}")
-            take(size, f"{name}: value {int.from_bytes(value, 'big')}")
+            amount = int.from_bytes(value, "big")
+            said = _VALUES.get(number, {}).get(amount)
+            odd = number not in _PACKAGES or (number in _VALUES and said is None)
+            take(size, f"{name}: value {amount}" + (f" ({said})" if said else ""), unclear if odd else None)
     if rest:
-        take(len(rest), "meaning not known")
-    return fields, bits
+        # every level report ends in a 00: marking that would mark them all, so it counts only if it ever differs
+        spare = command in (0x0098, 0x00C8) and data[2] != 0x02 and rest == b"\x00"
+        take(len(rest), "meaning not known", None if spare else unclear)
+    return fields, bits, unclear, guessed

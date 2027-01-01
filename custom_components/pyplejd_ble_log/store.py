@@ -217,6 +217,18 @@ class Store:
                 ).fetchall(),
             )
 
+    def contents(self, start: float | None = None) -> list[tuple[int, int, str, str]]:
+        """Each different message once: command, address, kind and one hex of it. For finding what is not understood."""
+        where, args = "kind IN ('rx', 'tx') AND command IS NOT NULL", []
+        if start is not None:
+            where += " AND ts >= ?"
+            args.append(start)
+        with closing(self._open()) as db:
+            return db.execute(
+                f"SELECT command, address, kind, MIN(hex) FROM log WHERE {where}"
+                " GROUP BY command, address, kind, substr(hex, 5)", args
+            ).fetchall()
+
     def variants(self, command: int, address: int, start: float | None = None, limit: int = 20) -> list[Stored]:
         """The latest different contents of one message kind from one address, oldest first."""
         where, args = "kind IN ('rx', 'tx') AND command = ? AND address = ?", [command, address]

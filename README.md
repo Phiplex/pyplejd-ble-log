@@ -33,6 +33,9 @@ that connection, which may not be everything the Plejd app exchanges with a devi
   **Messages** or **Compare** (the latest different contents, at most 20).
 - **Compare…** above the list: tap 2 to 20 messages and **Show**. One line each, oldest first, byte under byte;
   a byte that differs from the line above is highlighted, and `^^` marks the bytes that change.
+- Bytes that are **not understood** have an orange line (dotted: explained only by an unconfirmed guess), also when
+  the message kind is known. The overview counts the different contents that have such bytes, and can show only those.
+  The 00 that ends level reports is left unmarked; any other value there is marked.
 - **Export** gives the time window as text: everything in it, or only what the filters show. The line count is
   shown first. **Download**, or **Copy** where a download does not work. At most 50,000 lines.
 

@@ -90,7 +90,8 @@ def _item(reader: _Reader, row: Stored, text: str) -> dict[str, Any]:
             "unknown": words.unknown(row.command),
             "command": row.command}
     if row.hex:
-        item["fields"], item["bits"] = words.anatomy(reader.book, row.kind, bytes.fromhex(row.hex))
+        item["fields"], item["bits"], item["unclear"], item["guess"] = words.anatomy(
+            reader.book, row.kind, bytes.fromhex(row.hex))
     return item
 
 
@@ -200,13 +201,31 @@ def _overview(reader: _Reader) -> dict[str, Any]:
     def figures(count: int, different: int, last: float) -> dict[str, Any]:
         return {"count": count, "different": different, "last": last}
 
+    # the different contents that hold something not understood, or only guessed, per kind and per kind and address
+    unclear: dict[tuple[int, int | None], set[str]] = {}
+    guessed: set[int] = set()
+    seen: dict[tuple, tuple[bool, bool]] = {}
+    for command, address, kind, hex_ in reader.store.contents(reader.select["start"]):
+        key = (kind, address == 2, hex_[4:])  # what is understood does not depend on the address, but for scenes
+        if key not in seen:
+            _, _, odd, guess = words.anatomy(reader.book, kind, bytes.fromhex(hex_))
+            seen[key] = (bool(odd), bool(guess))
+        odd, guess = seen[key]
+        if odd:
+            unclear.setdefault((command, None), set()).add(hex_[4:])
+            unclear.setdefault((command, address), set()).add(hex_[4:])
+        if guess:
+            guessed.add(command)
+
     devices: dict[int, list[dict[str, Any]]] = {}
     for command, address, *rest in parts:
         # sensor data comes from the sensor, not from the lamps that listen to its address
         name = reader.book.sensor(address) if command == 0x0420 else _listed(reader.book, address)[1]
-        devices.setdefault(command, []).append({"address": address, "name": name, **figures(*rest)})
+        devices.setdefault(command, []).append({"address": address, "name": name, **figures(*rest),
+                                            "unclear": len(unclear.get((command, address), ()))})
     kinds = [
         {"command": command, "name": words.command_name(command), "unknown": words.unknown(command), **figures(*rest),
+         "unclear": len(unclear.get((command, None), ())), "guess": command in guessed,
          "devices": sorted(devices[command], key=lambda d: d["address"])}
         for command, *rest in totals
     ]

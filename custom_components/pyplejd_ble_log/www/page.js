@@ -11,7 +11,7 @@ const TAGS = { 0x0015: ["ask buttons", "#6d4c41"], 0x0016: ["button", "#c62828"]
 // the filters are remembered in this browser
 const SAVED = "pyplejd_ble_log.filters";
 const DEFAULTS = () => ({ kinds: KINDS.filter((k) => k[2]).map((k) => k[0]), addresses: [], hidden: [], scenes: [],
-  follow: false, unknown: false, changes: false, search: "", from: "", to: "", fold: true, live: true, paused: null, range: "all" });
+  follow: false, unknown: false, changes: false, search: "", from: "", to: "", fold: true, live: true, paused: null, range: "all", onlyUnclear: false });
 const RANGES = [["hour", "Last hour"], ["today", "Today"], ["all", "Everything kept"]];
 const MOST = 20; // messages in one comparison
 
@@ -89,6 +89,9 @@ table.bytes th:first-child,table.bytes td:first-child{text-align:left;padding-ri
 td.diff{background:#ffd54f;color:#000;font-weight:700;border-radius:4px}
 .pickbar{position:sticky;top:0;z-index:4}
 .row.chosen{background:rgba(3,169,244,.18)}
+.unclear,.guess{text-decoration:underline #e65100;text-decoration-thickness:3px;text-underline-offset:3px}
+.guess{text-decoration-style:dotted}
+.hex .unclear{color:#e65100;font-weight:700}
 @media (max-width:600px){table:not(.bytes){font-size:13px}table:not(.bytes) th,table:not(.bytes) td{padding:6px 2px}
   tr.device td:first-child{padding-left:8px}}
 .tools{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 8px}
@@ -113,6 +116,17 @@ const clock = (d) => `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSec
 const day = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 const localInput = (ts) => { const d = new Date(ts * 1000); return `${day(d)}T${clock(d)}`; };
 const iso = (value, endOfSecond) => value ? new Date(new Date(value).getTime() + (endOfSecond ? 999 : 0)).toISOString() : undefined;
+
+// A message's hex with the bytes that are not understood, or only guessed, marked.
+function hexLine(item) {
+  const marked = (i) => item.unclear?.includes(i) ? "unclear" : item.guess?.includes(i) ? "guess" : "";
+  const parts = [];
+  (item.hex.match(/../g) || []).forEach((byte, i) => {
+    const last = parts[parts.length - 1];
+    if (last && last[0] === marked(i)) last[1] += byte; else parts.push([marked(i), byte]);
+  });
+  return el("div", { className: "hex" }, ...parts.map(([mark, text]) => (mark ? el("span", { className: mark }, text) : text)));
+}
 
 // The byte drawing: each byte group with a line down to its meaning; a list when that is too wide.
 function drawing(fields, width) {
@@ -289,6 +303,9 @@ class PyplejdBleLogPage extends HTMLElement {
     this._over = el("div", { hidden: true },
       el("div", { className: "card line" }, el("label", {}, "Time", this._range),
         el("button", { onclick: () => this._overview() }, "Refresh"),
+        el("label", {}, el("input", { type: "checkbox", checked: f.onlyUnclear,
+          onchange: (ev) => { f.onlyUnclear = ev.target.checked; this._save(); this._renderOverview(); } }),
+          "Only with something not understood"),
         el("span", { className: "muted" }, "Received and sent messages. Tap a kind to see its devices.")),
       this._overList);
     this._compared = el("div", { hidden: true });
@@ -329,28 +346,32 @@ class PyplejdBleLogPage extends HTMLElement {
   _renderOverview() {
     const when = (ts) => { const d = new Date(ts * 1000); return day(d) === day(new Date()) ? clock(d) : `${day(d).slice(5)} ${clock(d)}`; };
     const num = (value) => el("td", { className: "n" }, String(value));
-    const head = el("tr", {}, ...["Message kind", "Count", "Different", "Devices", "Last seen"].map((label, i) =>
-      el("th", { className: i && i < 4 ? "n" : "" }, label)));
+    const head = el("tr", {}, ...["Message kind", "Count", "Different", "Not understood", "Devices", "Last seen"].map((label, i) =>
+      el("th", { className: i && i < 5 ? "n" : "" }, label)));
     const rows = [head];
-    for (const kind of this._kinds) {
+    const only = this._filters.onlyUnclear;
+    const open_ = (x, kind) => !only || x.unclear > 0 || kind.unknown || kind.guess;
+    for (const kind of this._kinds.filter((k) => open_(k, k))) {
       const open = this._expanded.has(kind.command);
       rows.push(el("tr", { className: `kind tap${kind.unknown ? " unknown" : ""}`, onclick: () => {
         if (open) this._expanded.delete(kind.command); else this._expanded.add(kind.command);
         this._renderOverview();
-      } }, el("td", {}, this._tag(kind.command), kind.name), num(kind.count), num(kind.different), num(kind.devices.length),
+      } }, el("td", {}, this._tag(kind.command), kind.name,
+        kind.guess && !kind.name.includes("not confirmed") ? el("div", { className: "muted" }, "partly a guess") : null),
+        num(kind.count), num(kind.different), num(kind.unclear || "–"), num(kind.devices.length),
         el("td", {}, when(kind.last))));
       if (!open) continue;
-      for (const device of kind.devices) {
+      for (const device of kind.devices.filter((d) => open_(d, kind))) {
         const title = `${device.address}: ${device.name}`;
         rows.push(el("tr", { className: "device" },
           el("td", {}, title, el("div", { className: "tools", style: "margin:6px 0 0" },
             el("button", { onclick: () => this._messagesOf(kind, device) }, "Messages"),
             el("button", { disabled: device.different < 2, onclick: () => this._compareLatest(kind, device) }, "Compare"))),
-          num(device.count), num(device.different), el("td"), el("td", {}, when(device.last))));
+          num(device.count), num(device.different), num(device.unclear || "–"), el("td"), el("td", {}, when(device.last))));
       }
     }
-    this._overList.replaceChildren(this._kinds.length ? el("table", {}, ...rows)
-      : el("div", { className: "muted" }, "No messages in this time."));
+    this._overList.replaceChildren(rows.length > 1 ? el("table", {}, ...rows)
+      : el("div", { className: "muted" }, this._kinds.length ? "Everything in this time is understood." : "No messages in this time."));
   }
 
   _messagesOf(kind, device) {
@@ -392,6 +413,8 @@ class PyplejdBleLogPage extends HTMLElement {
     const width = Math.max(0, ...bytes.map((b) => b.length));
     const columns = [...Array(width).keys()];
     const changed = columns.map((i) => new Set(bytes.map((b) => b[i])).size > 1);
+    const odd = columns.map((i) => lines.some((x) => x.unclear?.includes(i)));
+    const mark = (item, i) => item.unclear?.includes(i) ? "unclear" : item.guess?.includes(i) ? "guess" : "";
     const alike = (of) => new Set(lines.map(of)).size < 2;
     const mixed = [
       alike((x) => x.kind === "state") ? null : "state check answers are laid out differently from other messages",
@@ -402,9 +425,10 @@ class PyplejdBleLogPage extends HTMLElement {
     const several = new Set(lines.map((x) => day(new Date(x.ts * 1000)))).size > 1;
     const time = (ts) => (several ? `${day(new Date(ts * 1000)).slice(5)} ` : "") + stamp(ts);
     const table = el("table", { className: "bytes" },
-      el("tr", {}, el("th", {}, "Byte"), ...columns.map((i) => el("th", {}, String(i + 1)))),
+      el("tr", {}, el("th", {}, "Byte"), ...columns.map((i) => el("th", { className: odd[i] ? "unclear" : "" }, String(i + 1)))),
       ...lines.map((item, n) => el("tr", { className: "line-of" }, el("td", {}, time(item.ts)),
-        ...columns.map((i) => el("td", { className: n && bytes[n][i] !== bytes[n - 1][i] ? "diff" : "" }, bytes[n][i] ?? "")))),
+        ...columns.map((i) => el("td", { className: n && bytes[n][i] !== bytes[n - 1][i] ? "diff" : "" },
+          el("span", { className: mark(item, i) }, bytes[n][i] ?? ""))))),
       el("tr", { className: "marks" }, el("td", {}, "changed"), ...columns.map((i) => el("td", {}, changed[i] ? "^^" : ""))));
     // what the bytes are, going by the longest message
     const longest = lines[bytes.findIndex((b) => b.length === width)];
@@ -412,13 +436,15 @@ class PyplejdBleLogPage extends HTMLElement {
     const meanings = (longest?.fields || []).map(([hex, meaning]) => {
       const first = at + 1;
       at += hex.split(" ").length;
-      return el("div", {}, `${at > first ? `Bytes ${first}–${at}` : `Byte ${first}`}: ${meaning.replace(/: value .*/, "")}`);
+      const unsure = odd.slice(first - 1, at).some(Boolean) && !meaning.startsWith("meaning not known");
+      return el("div", {}, `${at > first ? `Bytes ${first}–${at}` : `Byte ${first}`}: ${meaning.replace(/: value .*/, "")}`
+        + (unsure ? " (not understood)" : ""));
     });
     const count = changed.filter(Boolean).length;
     this._compared.replaceChildren(...[
       el("div", { className: "card line" }, el("button", { className: "main", onclick: () => this._go(from) }, "Back"),
         el("span", {}, `${lines.length} messages, oldest first. ${count} of ${width} bytes change. `
-          + "Yellow: differs from the line above.")),
+          + "Yellow: differs from the line above. Orange line: not understood.")),
       mixed.length ? el("div", { className: "card error" }, `Take care: ${mixed.join("; ")}.`) : null,
       el("div", { className: "card scroll" }, table),
       el("div", { className: "card" }, el("b", {}, "What each line says"),
@@ -614,7 +640,7 @@ class PyplejdBleLogPage extends HTMLElement {
             times > 1 ? el("span", { className: "muted" }, `  × ${times} since ${clock(new Date(oldest * 1000))}`
               // the count goes on in rows that are not loaded yet
               + (this._more && oldest - this._items[this._items.length - 1].ts <= 300 ? " or earlier" : "")) : null),
-          item.hex ? el("div", { className: "hex" }, item.hex) : null)));
+          item.hex ? hexLine(item) : null)));
       if (open) rows.push(this._detail(item));
     }
     if (this._searched) {
