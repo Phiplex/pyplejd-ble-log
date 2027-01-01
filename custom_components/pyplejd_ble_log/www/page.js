@@ -1,7 +1,14 @@
 // The "Plejd BLE" page. Plain web component, no build step. All text from the mesh is set with textContent.
 const DOMAIN = "pyplejd_ble_log";
-const KINDS = [["rx", "Received", true], ["tx", "Sent by HA", true], ["state", "State checks", false],
-  ["debug", "Debug lines", true], ["note", "Notes", true]];
+// what a row is: filter value, label, shown from the start, color of its dot and check box
+const KINDS = [["rx", "Received", true, "#2e7d32"], ["tx", "Sent by HA", true, "#1e88e5"],
+  ["state", "State checks", false, "#8a8a8a"], ["debug", "Debug lines", true, "#8e24aa"], ["note", "Notes", true, "#f9a825"]];
+const DOTS = Object.fromEntries(KINDS.map(([kind, , , color]) => [kind, color]));
+// message kinds: short label and its color
+const TAGS = { 0x0015: ["ask buttons", "#6d4c41"], 0x0016: ["button", "#c62828"], 0x001b: ["clock", "#00838f"],
+  0x0021: ["scene", "#6a1b9a"], 0x0097: ["order", "#1565c0"], 0x0098: ["state", "#2e7d32"], 0x00c8: ["state", "#2e7d32"],
+  0x0420: ["sensor", "#ad5700"], 0x0434: ["light", "#827717"], 0x002b: ["fault", "#ad1457"] };
+const tag = (command) => TAGS[command] || [`0x${command.toString(16).padStart(4, "0")}`, "#546e7a"];
 
 const CSS = `
 :host{display:block;height:100%;overflow:auto;background:var(--primary-background-color,#fafafa);
@@ -23,7 +30,18 @@ summary{cursor:pointer;font-weight:500}
 .time{flex:0 0 92px;color:var(--secondary-text-color,#666);font-variant-numeric:tabular-nums}
 .what{flex:1;min-width:0;overflow-wrap:anywhere}
 .hex{font-family:ui-monospace,Menlo,monospace;font-size:12px;color:var(--secondary-text-color,#666);font-variant-ligatures:none;font-feature-settings:'calt' 0}
-.tx .what>div:first-child{color:var(--primary-color,#0277bd)}
+.dot{flex:0 0 10px;height:10px;border-radius:50%;margin-top:6px}
+.tag{display:inline-block;margin-right:6px;padding:0 7px;border-radius:9px;color:#fff;font-size:12px;font-weight:400}
+input.kind{appearance:none;-webkit-appearance:none;box-sizing:border-box;width:20px;height:20px;margin:0;padding:0;
+  border-radius:50%;border:2px solid var(--c);background:transparent;cursor:pointer}
+input.kind:checked{background:var(--c) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath d='M5 10.5l3.2 3L15 7' fill='none' stroke='white' stroke-width='2.4'/%3E%3C/svg%3E") center/100%}
+.pick{position:relative}
+.pick>summary{list-style:none;font-weight:400;border:1px solid var(--divider-color,#ddd);border-radius:8px;padding:7px 10px}
+.pick>summary::after{content:" ▾"}
+.pick>div{position:absolute;z-index:5;top:calc(100% + 4px);left:0;width:max-content;max-width:80vw;max-height:60vh;overflow:auto;
+  background:var(--card-background-color,#fff);border:1px solid var(--divider-color,#ddd);border-radius:10px;
+  box-shadow:0 4px 16px rgba(0,0,0,.2);padding:4px 12px}
+.pick label{display:flex;padding:7px 0}
 .state .what>div:first-child,.debug .what,.mark .what{color:var(--secondary-text-color,#666)}
 .note{background:rgba(255,193,7,.18)}
 .unknown .what>div:first-child{font-weight:600}
@@ -77,7 +95,7 @@ class PyplejdBleLogPage extends HTMLElement {
     this._items = [];
     this._more = null;
     this._open = null;
-    this._filters = { kinds: KINDS.filter((k) => k[2]).map((k) => k[0]), address: null, command: null,
+    this._filters = { kinds: KINDS.filter((k) => k[2]).map((k) => k[0]), address: null, commands: [],
       unknown: false, search: "", from: "", to: "", fold: true, live: true };
     this._request = 0;
     this._ticks = 0;
@@ -98,7 +116,7 @@ class PyplejdBleLogPage extends HTMLElement {
       const f = this._filters; // a search looks through many rows, so it is not repeated by itself
       if (f.live && !f.search && !f.unknown && this._open === null && !this._older && !f.to && !document.hidden) this._load(true);
       // new addresses and message kinds, but not while a list is being picked from
-      if (++this._ticks % 20 === 0 && this.shadowRoot.activeElement?.tagName !== "SELECT") this._seen();
+      if (++this._ticks % 20 === 0 && this.shadowRoot.activeElement?.tagName !== "SELECT" && !this._pick.open) this._seen();
     }, 3000);
   }
 
@@ -108,7 +126,7 @@ class PyplejdBleLogPage extends HTMLElement {
 
   _query() {
     const f = this._filters;
-    return { kinds: [...f.kinds, "mark"], address: f.address, command: f.command,
+    return { kinds: [...f.kinds, "mark"], address: f.address, commands: f.commands,
       unknown: f.unknown, search: f.search, start: iso(f.from), end: iso(f.to, true) };
   }
 
@@ -117,7 +135,12 @@ class PyplejdBleLogPage extends HTMLElement {
     const change = (apply) => (ev) => { apply(ev.target); this._open = null; this._older = false; this._load(); };
     this._menu = el("ha-menu-button", { hass: this._hass, narrow: this._narrow });
     this._address = el("select", { onchange: change((t) => { f.address = t.value === "" ? null : Number(t.value); }) });
-    this._command = el("select", { onchange: change((t) => { f.command = t.value === "" ? null : Number(t.value); }) });
+    this._picked = el("summary", {}, "All message kinds");
+    this._choices = el("div");
+    this._pick = el("details", { className: "pick" }, this._picked, this._choices);
+    this._seenCommands = [];
+    // a tap anywhere else closes the list
+    this.shadowRoot.addEventListener("click", (ev) => { if (!ev.composedPath().includes(this._pick)) this._pick.open = false; });
     this._from = el("input", { type: "datetime-local", step: 1, onchange: change((t) => { f.from = t.value; this._count(); }) });
     this._to = el("input", { type: "datetime-local", step: 1, onchange: change((t) => { f.to = t.value; this._count(); }) });
     const check = (label, checked, onchange) => el("label", {}, el("input", { type: "checkbox", checked, onchange }), label);
@@ -140,10 +163,15 @@ class PyplejdBleLogPage extends HTMLElement {
       el("header", {}, this._menu, el("h1", {}, "Plejd BLE log"),
         el("button", { className: "main", onclick: () => this._mark() }, "Mark now")),
       el("div", { className: "card line" },
-        ...KINDS.map(([kind, label]) => check(label, f.kinds.includes(kind), change((t) => {
-          f.kinds = t.checked ? [...f.kinds, kind] : f.kinds.filter((k) => k !== kind);
-        })))),
-      el("div", { className: "card line" }, this._address, this._command,
+        ...KINDS.map(([kind, label, , color]) => {
+          const node = check(label, f.kinds.includes(kind), change((t) => {
+            f.kinds = t.checked ? [...f.kinds, kind] : f.kinds.filter((k) => k !== kind);
+          }));
+          node.firstChild.className = "kind";
+          node.firstChild.style.setProperty("--c", color);
+          return node;
+        })),
+      el("div", { className: "card line" }, this._address, this._pick,
         el("input", { type: "search", placeholder: "Search words or hex",
           onchange: change((t) => { f.search = t.value; }) }),
         check("Only unknown", false, change((t) => { f.unknown = t.checked; })),
@@ -160,10 +188,38 @@ class PyplejdBleLogPage extends HTMLElement {
       const fill = (select, all, pairs) => select.replaceChildren(el("option", { value: "" }, all),
         ...pairs.map(([value, label]) => el("option", { value: String(value) }, label)));
       fill(this._address, "All addresses", seen.addresses.map(([a, name]) => [a, `${a}: ${name}`]));
-      fill(this._command, "All message kinds", seen.commands);
+      this._seenCommands = seen.commands;
+      this._showChoices();
       this._address.value = this._filters.address ?? "";
-      this._command.value = this._filters.command ?? "";
     } catch (err) { this._fail(err); }
+  }
+
+  _showChoices() {
+    const f = this._filters;
+    const names = new Map(this._seenCommands);
+    for (const command of f.commands) if (!names.has(command)) names.set(command, tag(command)[0]);
+    const choose = (commands) => {
+      f.commands = commands;
+      this._showChoices();
+      this._open = null;
+      this._older = false;
+      this._load();
+      this._count();
+    };
+    const option = (checked, onchange, ...label) =>
+      el("label", {}, el("input", { type: "checkbox", checked, onchange }), ...label);
+    this._choices.replaceChildren(
+      option(!f.commands.length, () => choose([]), "All message kinds"),
+      ...[...names].sort((a, b) => a[0] - b[0]).map(([command, name]) => option(f.commands.includes(command),
+        (ev) => choose(ev.target.checked ? [...f.commands, command] : f.commands.filter((c) => c !== command)),
+        this._tag(command), name)));
+    this._picked.textContent = !f.commands.length ? "All message kinds"
+      : f.commands.length === 1 ? names.get(f.commands[0]) : `${f.commands.length} message kinds`;
+  }
+
+  _tag(command) {
+    const [label, color] = tag(command);
+    return el("span", { className: "tag", style: `background:${color}` }, label);
   }
 
   async _load(quiet) {
@@ -217,7 +273,8 @@ class PyplejdBleLogPage extends HTMLElement {
   _render() {
     const rows = [];
     let shownDay = "";
-    for (const { item, times } of this._folded()) {
+    const tags = this._filters.commands.length !== 1; // one chosen kind needs no label
+    for (const { item, times, oldest } of this._folded()) {
       const when = new Date(item.ts * 1000);
       if (day(when) !== shownDay) { shownDay = day(when); rows.push(el("div", { className: "day" }, shownDay)); }
       const tap = Boolean(item.fields) || item.kind === "note";
@@ -225,8 +282,11 @@ class PyplejdBleLogPage extends HTMLElement {
       rows.push(el("div", { className: `row ${item.kind}${item.unknown ? " unknown" : ""}${tap ? " tap" : ""}`,
           onclick: tap ? () => { this._open = open ? null : item.id; this._render(); } : () => {} },
         el("div", { className: "time" }, `${clock(when)}.${pad(Math.floor((item.ts % 1) * 10), 1)}`),
+        el("span", { className: "dot", style: DOTS[item.kind] ? `background:${DOTS[item.kind]}` : "" }),
         el("div", { className: "what" },
-          el("div", {}, item.kind === "note" ? `Note: ${item.text}` : item.text, times > 1 ? el("span", { className: "muted" }, `  × ${times}`) : null),
+          el("div", {}, tags && item.command !== null && item.command !== undefined ? this._tag(item.command) : null,
+            item.kind === "note" ? `Note: ${item.text}` : item.text,
+            times > 1 ? el("span", { className: "muted" }, `  × ${times} since ${clock(new Date(oldest * 1000))}`) : null),
           item.hex ? el("div", { className: "hex" }, item.hex) : null)));
       if (open) rows.push(this._detail(item));
     }

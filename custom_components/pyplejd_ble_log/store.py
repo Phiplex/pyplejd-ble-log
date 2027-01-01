@@ -114,18 +114,21 @@ class Store:
         end: float | None = None,
         kinds: list[str] | None = None,
         address: int | None = None,
-        command: int | None = None,
+        commands: list[int] | None = None,
         before: tuple[float, int] | None = None,
         newest_first: bool = True,
     ) -> Iterator[Stored]:
         """Rows that fit. `before` continues a newest-first list after the row with that (ts, id)."""
         where, args = [], []
         # Notes are the user's own marks: the message filters never hide them.
-        address_is, command_is = "(address = ? OR kind = 'note')", "(command = ? OR kind = 'note')"
-        for clause, value in (("ts >= ?", start), ("ts <= ?", end), (address_is, address), (command_is, command)):
+        address_is = "(address = ? OR kind = 'note')"
+        for clause, value in (("ts >= ?", start), ("ts <= ?", end), (address_is, address)):
             if value is not None:
                 where.append(clause)
                 args.append(value)
+        if commands is not None:
+            where.append(f"(command IN ({','.join('?' * len(commands))}) OR kind = 'note')")
+            args.extend(commands)
         if kinds is not None:
             where.append(f"kind IN ({','.join('?' * len(kinds))})")
             args.extend(kinds)

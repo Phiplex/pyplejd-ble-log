@@ -99,6 +99,9 @@ async def test_messages_are_stored_read_and_exported(hass, hass_ws_client, caplo
     assert [x["kind"] for x in (await ask(client, "list", address=51))["items"]] == ["note", "rx"]
     assert [x["text"] for x in (await ask(client, "list", search="order to", kinds=["rx"]))["items"]] == [texts[1]]
     assert (await ask(client, "seen"))["addresses"][0] == [42, "Lamp · Hall"]
+    two = (await ask(client, "list", commands=[0x0097, 0x00C8]))["items"]
+    assert [x["command"] for x in two] == [None, 0x00C8, 0x0097]  # the note is never hidden
+    assert len((await ask(client, "list", commands=[]))["items"]) == 7
 
     first = await ask(client, "list", limit=2)
     rest = await ask(client, "list", before=first["more"])

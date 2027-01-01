@@ -17,8 +17,10 @@ that connection, which may not be everything the Plejd app exchanges with a devi
 ## The page (administrators only)
 
 - Newest first: time, the message in words with name and room, and the raw hex. Tap a message to see it byte by byte.
-- Filters: kind of row (received, sent by Home Assistant, state checks, debug lines, notes), address, message kind,
-  search, only unknown, time window. **Fold repeats** gathers identical reports within 5 minutes.
+- Filters: kind of row (received, sent by Home Assistant, state checks, debug lines, notes), address, one or more
+  message kinds, search, only unknown, time window. **Fold repeats** gathers identical reports that are at most
+  5 minutes apart, and shows how many and since when.
+- A colored dot tells what kind of row it is (same color as its check box). A colored label names the message kind.
 - **Live** adds new messages every few seconds. It pauses while a message is open, and while searching.
 - **Mark now** puts a note of your own in the list, at the moment you tapped.
 - **Export** gives the time window as text: everything in it, or only what the filters show. The line count is

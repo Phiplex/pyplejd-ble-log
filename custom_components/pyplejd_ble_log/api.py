@@ -26,7 +26,7 @@ _FILTERS = {
     vol.Optional("end"): cv.string,
     vol.Optional("kinds"): [vol.In(KINDS)],
     vol.Optional("address"): vol.Any(None, vol.All(int, vol.Range(min=0, max=255))),
-    vol.Optional("command"): vol.Any(None, vol.All(int, vol.Range(min=0, max=65535))),
+    vol.Optional("commands"): vol.All([vol.All(int, vol.Range(min=0, max=65535))], vol.Length(max=100)),
     vol.Optional("unknown", default=False): bool,
     vol.Optional("search", default=""): vol.All(str, vol.Length(max=100)),
 }
@@ -52,7 +52,7 @@ class _Reader:
             "end": _time(msg.get("end")),
             "kinds": msg.get("kinds"),
             "address": msg.get("address"),
-            "command": msg.get("command"),
+            "commands": msg.get("commands") or None,  # none chosen means all
         }
         self.unknown = msg.get("unknown", False)
         self.search = msg.get("search", "").strip().lower()
@@ -71,7 +71,8 @@ class _Reader:
 
 def _item(reader: _Reader, row: Stored, text: str) -> dict[str, Any]:
     item = {"id": row.id, "ts": row.ts, "kind": row.kind, "hex": row.hex, "text": text,
-            "unknown": words.unknown(row.command)}
+            "unknown": words.unknown(row.command),
+            "command": row.command}
     if row.hex:
         item["fields"], item["bits"] = words.anatomy(reader.book, row.kind, bytes.fromhex(row.hex))
     return item
