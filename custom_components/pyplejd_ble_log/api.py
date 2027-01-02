@@ -286,6 +286,23 @@ async def ws_note_delete(hass, connection, msg) -> None:
     connection.send_result(msg["id"])
 
 
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/note/edit",
+        vol.Required("row"): int,
+        vol.Required("text"): vol.All(str, vol.Length(min=1, max=500)),
+    }
+)
+@websocket_api.async_response
+async def ws_note_edit(hass, connection, msg) -> None:
+    """A note's new text. Its time stays."""
+    if not _loaded(hass, connection, msg):
+        return
+    await hass.async_add_executor_job(hass.data[DOMAIN].edit_note, msg["row"], msg["text"])
+    connection.send_result(msg["id"])
+
+
 def async_register(hass: HomeAssistant) -> None:
-    for command in (ws_list, ws_export, ws_seen, ws_overview, ws_variants, ws_note, ws_note_delete):
+    for command in (ws_list, ws_export, ws_seen, ws_overview, ws_variants, ws_note, ws_note_edit, ws_note_delete):
         websocket_api.async_register_command(hass, command)

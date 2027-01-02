@@ -262,3 +262,19 @@ async def test_not_understood(hass, hass_ws_client):
     kinds = {k["command"]: k for k in (await ask(client, "overview"))["kinds"]}
     assert kinds[0x98]["unclear"] == 0 and kinds[0x38]["unclear"] == 1
     assert {d["address"]: d["unclear"] for d in kinds[0x420]["devices"]}[0xB9] == 1
+
+
+async def test_note_at_a_message_and_edit(hass, hass_ws_client):
+    await setup(hass)
+    client = await hass_ws_client(hass)
+    heard("2a0110009701")
+    heard("2a0110009801242500")
+    rows = (await ask(client, "list", kinds=["rx", "note"]))["items"]
+    order = next(x for x in rows if x["command"] == 0x97)
+    await ask(client, "note", text="cause: app", ts=order["ts"])
+    rows = (await ask(client, "list", kinds=["rx", "note"]))["items"]  # newest first
+    i = next(k for k, x in enumerate(rows) if x["kind"] == "note")
+    assert rows[i + 1]["id"] == order["id"]  # the note comes right after the message it is about
+    await ask(client, "note/edit", row=rows[i]["id"], text="cause: Google Home")
+    rows = (await ask(client, "list", kinds=["note"]))["items"]
+    assert [(x["text"], x["ts"]) for x in rows] == [("cause: Google Home", order["ts"])]

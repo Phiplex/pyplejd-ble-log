@@ -246,6 +246,10 @@ class Store:
             ).fetchall()
         return [Stored(*row) for row in reversed(found)]
 
+    def edit_note(self, row_id: int, text: str) -> None:
+        with closing(self._open()) as db, db:
+            db.execute("UPDATE log SET text = ? WHERE id = ? AND kind = 'note'", (text, row_id))
+
     def delete_note(self, row_id: int) -> None:
         with closing(self._open()) as db, db:
             db.execute("DELETE FROM log WHERE id = ? AND kind = 'note'", (row_id,))

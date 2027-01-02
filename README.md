@@ -29,8 +29,11 @@ that connection, which may not be everything the Plejd app exchanges with a devi
 - **Live** adds new messages every few seconds. It pauses while a message is open, and while searching.
 - A word search looks through 20,000 rows at a time. If that does not fill the list, it says how far back it got;
   **Load older** goes on. **Only unknown** and the other filters have no such limit.
-- **Mark now** puts a note of your own in the list, at the moment you tapped. Tap a note for **Show next 2 min** or
-  **Show ±20 s**: that time, oldest first, without repeats and clock messages, until you tap **Back**.
+- **Note now** puts a note of your own in the list, at the moment you tapped. **Note here** on a message puts one at
+  that message's time. Tap a note to edit its text, or for **Show next 2 min** or **Show ±20 s**: that time, oldest
+  first, without repeats and clock messages, until you tap **Back**. **Show … before and … after** widens or narrows it.
+- The [Plejd panel](https://github.com/Phiplex/hass-plejd-panel) opens this page at the time of an "Outside Home
+  Assistant" row (page address `/pyplejd-ble-log?at=<seconds since 1970>&about=<text>`).
 - **Overview** lists every message kind received or sent (unknown on top): count, how many different contents, how
   many addresses, and last seen, for the last hour, today or everything kept. Tap a kind to see its addresses, then
   **Messages** or **Compare** (the latest different contents, at most 20).
@@ -64,6 +67,11 @@ What the messages mean is in `plejd_words.py`. The identical file is used by
 here first, raise its `SHARED_VERSION`, then copy it unchanged to the panel. The tests of both repos check that the
 file is the agreed copy. Most of what is known comes from pyplejd. Names marked "from another project, not confirmed"
 come from [8408323/ha-plejd](https://github.com/8408323/ha-plejd).
+
+## Version 3.1.0
+
+Notes at a message's time (**Note here**), editing a note's text, **Note now** (was Mark now), time views
+that widen and narrow, and opening from the Plejd panel.
 
 ## Version 3.0.0
 

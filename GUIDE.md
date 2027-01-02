@@ -1,6 +1,6 @@
 # Plejd BLE log: guide
 
-How the **Plejd BLE** page works, as of version 3.0.0. Examples with names and numbers come from one Plejd installation; yours will differ.
+How the **Plejd BLE** page works, as of version 3.1.0. Examples with names and numbers come from one Plejd installation; yours will differ.
 
 ## 1. What it is
 
@@ -27,7 +27,7 @@ Think of each row passing through a series of sieves. **A row is shown only if i
 
 Your own notes are not hidden by sieves 2 to 5.
 
-The one exception is the **note view** (see "Looking at a note" below), which sets your filters aside for a while.
+The one exception is a **time view** (see "Looking at a moment" below), which sets your filters aside for a while.
 
 ### Each control
 
@@ -47,10 +47,10 @@ The one exception is the **note view** (see "Looking at a note" below), which se
 | **Fold repeats** | Merge identical rows. This only tidies what is shown |
 | **Live** | On: new rows arrive every 3 seconds. Off: the list stays as it was ("Paused at …") |
 | **From / To, Clear** | Limit to a time window, or remove the limit |
-| **Mark now** | Adds your own note at the moment you tap |
+| **Note now** | Adds your own note at the moment you tap |
 | **Export** | Save the time window as text: everything, or only what the filters show. Line count, **Download**, **Copy** |
-| **Tap a message** | Byte drawing, and **Export** ±5 s, ±20 s or ±2 min |
-| **Tap a note** | **Show next 2 min**, **Show ±20 s**, **Delete note** |
+| **Tap a message** | Byte drawing, **Note here** (a note at that message's time, shown right after it), and **Export** ±5 s, ±20 s or ±2 min |
+| **Tap a note** | **Show next 2 min**, **Show ±20 s**, **Edit note** (the text; the time stays), **Delete note** |
 | **Load older** | 200 more rows, or searches further back |
 
 - The **Export** buttons on a message fill in **From / To**, which are remembered too. Tap **Clear** when you are done.
@@ -71,15 +71,20 @@ The one exception is the **note view** (see "Looking at a note" below), which se
 - If an order changes nothing, the report that follows it is a repeat and is hidden.
 - To study the clock, untick Only changes and keep `clock` ticked in the message kinds.
 
-### Looking at a note
+### Looking at a moment
 
-| Button | What you see |
+A **time view** shows the messages around one moment. It opens from a note, or from the Plejd panel.
+
+| Opened by | What you see first |
 |---|---|
-| **Show next 2 min** | The note, then the 2 minutes after it |
-| **Show ±20 s** | 20 seconds before the note to 20 seconds after it |
-| **Back** | Your own list and filters, as they were |
+| **Show next 2 min** on a note | The note, then the 2 minutes after it |
+| **Show ±20 s** on a note | 20 seconds before the note to 20 seconds after it |
+| **Show in Plejd BLE log** on an "Outside Home Assistant" row of the [Plejd panel](https://github.com/Phiplex/hass-plejd-panel) | 20 seconds before and after the lamp's own report. The top names the lamp and the change |
 
-In this note view:
+- **Show … before and … after** widens or narrows the view: each side from 0 s to 10 minutes.
+- **Back** brings your own list and filters, as they were.
+
+In a time view:
 
 - Rows are **oldest first**, so you read downwards. The normal list is newest first.
 - You see received and sent messages and notes, **without repeats and clock messages**.
@@ -87,7 +92,8 @@ In this note view:
 - If the time isn't over yet, new rows appear by themselves. This waits while a message is open.
 - Tap a message for its byte drawing.
 - **Export** saves this time. With "Everything in the window" ticked, it includes all rows of that time, repeats too.
-- Changing any filter also leaves the note view.
+- Tap a message, then **Note here**, to write down what it means or what caused it.
+- Changing any filter also leaves the time view.
 
 ## 3. Overview
 
@@ -298,7 +304,7 @@ Home Assistant asks a device (in the example, BänkSpotten) for the time, gets a
 
 Everything is logged all the time, whether the page is open or not. A note is only a **bookmark**, so you don't have to be fast.
 
-1. Tap **Mark now**, write what you are about to do (for example "flip hall switch") and tap OK. The note gets the time of your first tap.
+1. Tap **Note now**, write what you are about to do (for example "flip hall switch") and tap OK. The note gets the time of your first tap.
 2. Tap the note, then **Show next 2 min**.
 3. Flip the switch. The messages appear under the note within a few seconds.
 4. To save them, open **Export** and tap **Download** or **Copy**.
@@ -306,7 +312,9 @@ Everything is logged all the time, whether the page is open or not. A note is on
 
 You can flip first and look later, too. To find an old note in a long list, leave only **Notes** ticked at the top, tap the note and choose a button. After **Back**, tick **Received** and **Sent by HA** again.
 
-If you flipped more than 2 minutes after the note, make a new note, or set **From / To** by hand.
+If you flipped more than 2 minutes after the note, widen the view with **after**.
+
+Found the reason for something afterwards? Tap the message it is about and **Note here**. The note gets that message's time.
 
 ## 12. Storage
 
@@ -361,5 +369,6 @@ state check answers, for days.
 | 2.6.0 | Overview of message kinds; compare messages byte by byte |
 | 2.7.0 | Bytes that are not understood are marked and counted |
 | 3.0.0 | Same page, tidier code; message explanations shared with the Plejd panel; Export box fix |
+| 3.1.0 | Note here, Edit note, "Note now" (was Mark now), time views that widen and narrow, opening from the Plejd panel |
 
 Ideas, not planned: your own labels for unknown messages; an experiment helper (start, do one thing, stop); a closer look at the weather sensors' messages.
