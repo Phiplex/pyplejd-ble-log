@@ -3,6 +3,9 @@
 A Home Assistant integration that keeps the Bluetooth messages of [pyplejd](https://github.com/thomasloven/pyplejd)
 and shows them on a page of its own, **Plejd BLE** in the sidebar, to learn what happens in the Plejd mesh.
 
+**[GUIDE.md](GUIDE.md)** explains the page in detail: every filter, the overview, comparing messages, addresses,
+scenes and schedules, and a good way to test something.
+
 It needs an integration that connects to the mesh with pyplejd, such as
 [hass-plejd](https://github.com/thomasloven/hass-plejd). Without one the log stays empty. It only reads pyplejd's
 debug messages: it opens no Bluetooth connection and sends nothing. It shows what pyplejd receives and sends over
