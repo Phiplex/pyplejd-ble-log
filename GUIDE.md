@@ -1,6 +1,6 @@
 # Plejd BLE log: guide
 
-How the **Plejd BLE** page works, as of version 3.1.0. Examples with names and numbers come from one Plejd installation; yours will differ.
+How the **Plejd BLE** page works, as of version 3.2.0. Examples with names and numbers come from one Plejd installation; yours will differ.
 
 ## 1. What it is
 
@@ -46,6 +46,7 @@ The one exception is a **time view** (see "Looking at a moment" below), which se
 | **Only changes** | Hide repeats and clock messages (details below) |
 | **Fold repeats** | Merge identical rows. This only tidies what is shown |
 | **Live** | On: new rows arrive every 3 seconds. Off: the list stays as it was ("Paused at …") |
+| **Reset filters** | All the filters of the message list back to how a new install starts. The Overview keeps its own choices |
 | **From / To, Clear** | Limit to a time window, or remove the limit |
 | **Note now** | Adds your own note at the moment you tap |
 | **Export** | Save the time window as text: everything, or only what the filters show. Line count, **Download**, **Copy** |
@@ -369,6 +370,7 @@ state check answers, for days.
 | 2.6.0 | Overview of message kinds; compare messages byte by byte |
 | 2.7.0 | Bytes that are not understood are marked and counted |
 | 3.0.0 | Same page, tidier code; message explanations shared with the Plejd panel; Export box fix |
+| 3.2.0 | Reset filters |
 | 3.1.0 | Note here, Edit note, "Note now" (was Mark now), time views that widen and narrow, opening from the Plejd panel |
 
 Ideas, not planned: your own labels for unknown messages; an experiment helper (start, do one thing, stop); a closer look at the weather sensors' messages.

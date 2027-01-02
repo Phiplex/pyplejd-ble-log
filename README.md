@@ -22,7 +22,7 @@ that connection, which may not be everything the Plejd app exchanges with a devi
 - Newest first: time, the message in words with name and room, and the raw hex. Tap a message to see it byte by byte.
 - Filters: kind of row (received, sent by Home Assistant, state checks, debug lines, notes), one or more
   addresses, message kinds to hide (**Select all** / **Deselect all**), one or more scenes or schedules (optionally with their outputs' reports within 5 s), search, only unknown, time window. **Only changes** hides reports and state
-  check answers that repeat what the output said before, and clock messages. Filters are remembered in the browser; without Live the list
+  check answers that repeat what the output said before, and clock messages. Filters are remembered in the browser until changed, and **Reset filters** brings back the defaults; without Live the list
   stays where it was. **Fold repeats** gathers identical reports that are at most
   5 minutes apart, and shows how many and since when.
 - A colored dot tells what kind of row it is (same color as its check box). A colored label names the message kind.
@@ -67,6 +67,10 @@ What the messages mean is in `plejd_words.py`. The identical file is used by
 here first, raise its `SHARED_VERSION`, then copy it unchanged to the panel. The tests of both repos check that the
 file is the agreed copy. Most of what is known comes from pyplejd. Names marked "from another project, not confirmed"
 come from [8408323/ha-plejd](https://github.com/8408323/ha-plejd).
+
+## Version 3.2.0
+
+**Reset filters** puts the message list's filters back to how a new install starts.
 
 ## Version 3.1.0
 

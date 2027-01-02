@@ -526,7 +526,8 @@ class PyplejdBleLogPage extends HTMLElement {
           this._save();
           if (f.live || this._view) { this._leaveView(); this._load(); }
         }),
-        this._pausedText),
+        this._pausedText,
+        el("button", { onclick: () => this._reset() }, "Reset filters")),
       el("div", { className: "card line" }, el("label", {}, "From", this._from), el("label", {}, "To", this._to),
         el("button", { onclick: () => { f.from = f.to = this._from.value = this._to.value = ""; this._leaveView(); this._load(); this._export.count(); } }, "Clear")),
       this._export.node, el("div", { className: "tools", style: "margin:10px 0 0" }, this._compareButton),
@@ -541,6 +542,19 @@ class PyplejdBleLogPage extends HTMLElement {
       this._status, this._messages, this._overview.node, this._comparison.node));
     this._go("messages");
     this._save();
+  }
+
+  // The message list's filters back to how a new install starts (the overview keeps its own choices).
+  _reset() {
+    const f = this._filters;
+    this._filters = { ...DEFAULTS(), range: f.range, onlyUnclear: f.onlyUnclear };
+    this._view = this._chosen = this._open = null;
+    this._older = false;
+    this._items = [];
+    this.shadowRoot.replaceChildren();
+    this._build(); // the controls show the defaults
+    this._load();
+    this._seen();
   }
 
   _go(screen) {
