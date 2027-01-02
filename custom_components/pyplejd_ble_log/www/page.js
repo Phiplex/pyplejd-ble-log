@@ -145,6 +145,218 @@ function drawing(fields, width) {
     `${hex.padEnd(w)}  ${meaning}` + (note ? `\n${" ".repeat(w + 2)}${note}` : "")).join("\n") };
 }
 
+// ---- Export: the time window as text ---------------------------------------------------------------------------
+
+class Export {
+  constructor(page) {
+    this.page = page;
+    this.all = el("input", { type: "checkbox", checked: true, onchange: () => this.count() });
+    this.counted = el("span", { className: "muted" });
+    this.box = el("div");
+    this.node = el("details", { className: "card", ontoggle: () => this.count() },
+      el("summary", {}, "Export"),
+      el("p", { className: "muted" }, "Exports the time window set above. Empty fields mean from the oldest or up to now."),
+      el("div", { className: "line" },
+        el("label", {}, this.all, "Everything in the window (ignore the other filters)")),
+      el("div", { className: "line" }, this.counted,
+        el("button", { className: "main", onclick: () => this.download() }, "Download"),
+        el("button", { onclick: () => this.copy() }, "Copy")),
+      this.box);
+  }
+
+  query() {
+    const q = this.page._query();
+    return this.all.checked ? { start: q.start, end: q.end } : q;
+  }
+
+  async count() {
+    if (!this.node.open) return;
+    this.counted.textContent = "Counting…";
+    this.box.replaceChildren();
+    try {
+      const result = await this.page._ws("export", { ...this.query(), count_only: true });
+      this.counted.textContent = result.cut ? `More than ${result.count} lines: narrow the time window` : `${result.count} lines`;
+    } catch (err) { this.counted.textContent = err?.message || String(err); }
+  }
+
+  async text() {
+    const result = await this.page._ws("export", this.query());
+    this.counted.textContent = result.cut ? `First ${result.count} lines only` : `${result.count} lines`;
+    return result.text;
+  }
+
+  async download() {
+    try {
+      const url = URL.createObjectURL(new Blob([await this.text()], { type: "text/plain" }));
+      const now = new Date();
+      const link = el("a", { href: url, download: `plejd_ble_${day(now)}_${clock(now).replaceAll(":", "")}.txt` });
+      this.page.shadowRoot.append(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+    } catch (err) { this.page._fail(err); }
+  }
+
+  // For where a download does not work (some apps): the clipboard, or a box to copy from by hand.
+  async copy() {
+    try {
+      const text = await this.text();
+      try {
+        await navigator.clipboard.writeText(text);
+        this.counted.textContent += ", copied";
+      } catch {
+        const box = el("textarea", { value: text, readOnly: true });
+        this.box.replaceChildren(el("p", {}, "Select all in the box and copy:"), box);
+        box.select();
+      }
+    } catch (err) { this.page._fail(err); }
+  }
+}
+
+// ---- Overview: one row per message kind, with its devices ---------------------------------------------------
+
+class Overview {
+  constructor(page) {
+    this.page = page;
+    this.kinds = [];
+    this.expanded = new Set(); // message kinds opened
+    const f = page._filters;
+    const range = el("select", { onchange: (ev) => { f.range = ev.target.value; page._save(); this.load(); } },
+      ...RANGES.map(([value, label]) => el("option", { value }, label)));
+    range.value = f.range;
+    this.list = el("div", { className: "card scroll" });
+    this.node = el("div", { hidden: true },
+      el("div", { className: "card line" }, el("label", {}, "Time", range),
+        el("button", { onclick: () => this.load() }, "Refresh"),
+        el("label", {}, el("input", { type: "checkbox", checked: f.onlyUnclear,
+          onchange: (ev) => { f.onlyUnclear = ev.target.checked; page._save(); this.render(); } }),
+          "Only with something not understood"),
+        el("span", { className: "muted" }, "Received and sent messages. Tap a kind to see its devices.")),
+      this.list);
+  }
+
+  // The start of the overview's time choice, or nothing for everything that is kept.
+  since() {
+    const range = this.page._filters.range, now = new Date();
+    if (range === "hour") return new Date(now.getTime() - 3600000).toISOString();
+    if (range === "today") return new Date(now.getFullYear(), now.getMonth(), now.getDate()).toISOString();
+    return undefined;
+  }
+
+  async load() {
+    try {
+      this.kinds = (await this.page._ws("overview", { start: this.since() })).kinds;
+      this.page._status.textContent = "";
+      this.render();
+    } catch (err) { this.page._fail(err); }
+  }
+
+  render() {
+    const when = (ts) => { const d = new Date(ts * 1000); return day(d) === day(new Date()) ? clock(d) : `${day(d).slice(5)} ${clock(d)}`; };
+    const num = (value) => el("td", { className: "n" }, String(value));
+    const head = el("tr", {}, ...["Message kind", "Count", "Different", "Not understood", "Devices", "Last seen"].map((label, i) =>
+      el("th", { className: i && i < 5 ? "n" : "" }, label)));
+    const rows = [head];
+    const only = this.page._filters.onlyUnclear;
+    const open_ = (x, kind) => !only || x.unclear > 0 || kind.unknown || kind.guess;
+    for (const kind of this.kinds.filter((k) => open_(k, k))) {
+      const open = this.expanded.has(kind.command);
+      rows.push(el("tr", { className: `kind tap${kind.unknown ? " unknown" : ""}`, onclick: () => {
+        if (open) this.expanded.delete(kind.command); else this.expanded.add(kind.command);
+        this.render();
+      } }, el("td", {}, this.page._tag(kind.command), kind.name,
+        kind.guess && !kind.name.includes("not confirmed") ? el("div", { className: "muted" }, "partly a guess") : null),
+        num(kind.count), num(kind.different), num(kind.unclear || "–"), num(kind.devices.length),
+        el("td", {}, when(kind.last))));
+      if (!open) continue;
+      for (const device of kind.devices.filter((d) => open_(d, kind))) {
+        const title = `${device.address}: ${device.name}`;
+        rows.push(el("tr", { className: "device" },
+          el("td", {}, title, el("div", { className: "tools", style: "margin:6px 0 0" },
+            el("button", { onclick: () => this.messagesOf(kind, device) }, "Messages"),
+            el("button", { disabled: device.different < 2, onclick: () => this.compareLatest(kind, device) }, "Compare"))),
+          num(device.count), num(device.different), num(device.unclear || "–"), el("td"), el("td", {}, when(device.last))));
+      }
+    }
+    this.list.replaceChildren(rows.length > 1 ? el("table", {}, ...rows)
+      : el("div", { className: "muted" }, this.kinds.length ? "Everything in this time is understood." : "No messages in this time."));
+  }
+
+  messagesOf(kind, device) {
+    const page = this.page;
+    page._choose(null);
+    page._go("messages");
+    page._show({ title: `${tag(kind.command)[0]} messages from`, text: `${device.address}: ${device.name}`,
+      addresses: [device.address], commands: [kind.command], start: this.since() });
+  }
+
+  async compareLatest(kind, device) {
+    try {
+      const { items } = await this.page._ws("variants", { command: kind.command, address: device.address, start: this.since() });
+      this.page._comparison.show(items, "overview");
+    } catch (err) { this.page._fail(err); }
+  }
+}
+
+// ---- Comparison: messages one under the other, byte under byte -----------------------------------------------
+
+class Comparison {
+  constructor(page) {
+    this.page = page;
+    this.node = el("div", { hidden: true });
+  }
+
+  // The chosen messages one under the other, byte under byte, oldest first.
+  show(items, from) {
+    const lines = [...items].sort((a, b) => a.ts - b.ts || a.id - b.id);
+    const bytes = lines.map((item) => item.hex.match(/../g) || []);
+    const width = Math.max(0, ...bytes.map((b) => b.length));
+    const columns = [...Array(width).keys()];
+    const changed = columns.map((i) => new Set(bytes.map((b) => b[i])).size > 1);
+    const odd = columns.map((i) => lines.some((x) => x.unclear?.includes(i)));
+    const mark = (item, i) => item.unclear?.includes(i) ? "unclear" : item.guess?.includes(i) ? "guess" : "";
+    const alike = (of) => new Set(lines.map(of)).size < 2;
+    const mixed = [
+      alike((x) => x.kind === "state") ? null : "state check answers are laid out differently from other messages",
+      alike((x) => x.command) ? null : "they are of different message kinds",
+      alike((x) => x.hex.slice(0, 2)) ? null : "they are from different addresses",
+    ].filter(Boolean);
+    const stamp = (ts) => { const d = new Date(ts * 1000); return `${clock(d)}.${Math.floor((ts % 1) * 10)}`; };
+    const several = new Set(lines.map((x) => day(new Date(x.ts * 1000)))).size > 1;
+    const time = (ts) => (several ? `${day(new Date(ts * 1000)).slice(5)} ` : "") + stamp(ts);
+    const table = el("table", { className: "bytes" },
+      el("tr", {}, el("th", {}, "Byte"), ...columns.map((i) => el("th", { className: odd[i] ? "unclear" : "" }, String(i + 1)))),
+      ...lines.map((item, n) => el("tr", { className: "line-of" }, el("td", {}, time(item.ts)),
+        ...columns.map((i) => el("td", { className: n && bytes[n][i] !== bytes[n - 1][i] ? "diff" : "" },
+          el("span", { className: mark(item, i) }, bytes[n][i] ?? ""))))),
+      el("tr", { className: "marks" }, el("td", {}, "changed"), ...columns.map((i) => el("td", {}, changed[i] ? "^^" : ""))));
+    // what the bytes are, going by the longest message
+    const longest = lines[bytes.findIndex((b) => b.length === width)];
+    let at = 0;
+    const meanings = (longest?.fields || []).map(([hex, meaning]) => {
+      const first = at + 1;
+      at += hex.split(" ").length;
+      const unsure = odd.slice(first - 1, at).some(Boolean) && !meaning.startsWith("meaning not known");
+      return el("div", {}, `${at > first ? `Bytes ${first}–${at}` : `Byte ${first}`}: ${meaning.replace(/: value .*/, "")}`
+        + (unsure ? " (not understood)" : ""));
+    });
+    const count = changed.filter(Boolean).length;
+    this.node.replaceChildren(...[
+      el("div", { className: "card line" }, el("button", { className: "main", onclick: () => this.page._go(from) }, "Back"),
+        el("span", {}, `${lines.length} messages, oldest first. ${count} of ${width} bytes change. `
+          + "Yellow: differs from the line above. Orange line: not understood.")),
+      mixed.length ? el("div", { className: "card error" }, `Take care: ${mixed.join("; ")}.`) : null,
+      el("div", { className: "card scroll" }, table),
+      el("div", { className: "card" }, el("b", {}, "What each line says"),
+        ...lines.map((item) => el("div", {}, `${time(item.ts)}  ${item.text}`))),
+      el("div", { className: "card" }, el("b", {}, "What the bytes are"), ...meanings),
+    ].filter(Boolean));
+    this.page._go("compare");
+  }
+}
+
+// ---- the page: the message list and its filters ---------------------------------------------------------------
+
 class PyplejdBleLogPage extends HTMLElement {
   constructor() {
     super();
@@ -156,7 +368,6 @@ class PyplejdBleLogPage extends HTMLElement {
     this._view = null; // the time around one note, or one device's messages, in place of what the filters give
     this._screen = "messages"; // or "overview" or "compare"
     this._chosen = null; // while messages are picked for a comparison: id -> message
-    this._expanded = new Set(); // message kinds opened in the overview
     this._filters = savedFilters();
     this._request = 0;
     this._ticks = 0;
@@ -219,7 +430,7 @@ class PyplejdBleLogPage extends HTMLElement {
 
   _build() {
     const f = this._filters;
-    const change = (apply) => (ev) => { apply(ev.target); this._view = null; this._export.hidden = false; this._open = null; this._older = false; this._load(); };
+    const change = (apply) => (ev) => { apply(ev.target); this._leaveView(); this._open = null; this._load(); };
     this._menu = el("ha-menu-button", { hass: this._hass, narrow: this._narrow });
     this._seenLists = { addresses: [], commands: [], scenes: [] };
     this._picks = [
@@ -236,21 +447,10 @@ class PyplejdBleLogPage extends HTMLElement {
       for (const p of this._picks) if (!ev.composedPath().includes(p.node)) p.node.open = false;
     });
     this._pausedText = el("span", { className: "muted" });
-    this._from = el("input", { type: "datetime-local", step: 1, value: f.from, onchange: change((t) => { f.from = t.value; this._count(); }) });
-    this._to = el("input", { type: "datetime-local", step: 1, value: f.to, onchange: change((t) => { f.to = t.value; this._count(); }) });
+    this._from = el("input", { type: "datetime-local", step: 1, value: f.from, onchange: change((t) => { f.from = t.value; this._export.count(); }) });
+    this._to = el("input", { type: "datetime-local", step: 1, value: f.to, onchange: change((t) => { f.to = t.value; this._export.count(); }) });
     const check = (label, checked, onchange) => el("label", {}, el("input", { type: "checkbox", checked, onchange }), label);
-    this._all = el("input", { type: "checkbox", checked: true, onchange: () => this._count() });
-    this._counted = el("span", { className: "muted" });
-    this._exportBox = el("div");
-    this._export = el("details", { className: "card", ontoggle: () => this._count() },
-      el("summary", {}, "Export"),
-      el("p", { className: "muted" }, "Exports the time window set above. Empty fields mean from the oldest or up to now."),
-      el("div", { className: "line" },
-        el("label", {}, this._all, "Everything in the window (ignore the other filters)")),
-      el("div", { className: "line" }, this._counted,
-        el("button", { className: "main", onclick: () => this._download() }, "Download"),
-        el("button", { onclick: () => this._copy() }, "Copy")),
-      this._exportBox);
+    this._export = new Export(this);
     this._status = el("div", { className: "muted" });
     this._viewText = el("div");
     this._viewBar = el("div", { className: "card", hidden: true }, this._viewText,
@@ -265,7 +465,7 @@ class PyplejdBleLogPage extends HTMLElement {
       el("button", { onclick: () => this._go(screen) }, label));
     this._compareButton = el("button", { onclick: () => this._choose(this._chosen ? null : new Map()) }, "Compare…");
     this._pickText = el("span");
-    this._pickGo = el("button", { className: "main", onclick: () => this._compare([...this._chosen.values()], "messages") }, "Show");
+    this._pickGo = el("button", { className: "main", onclick: () => this._comparison.show([...this._chosen.values()], "messages") }, "Show");
     this._pickBar = el("div", { className: "card line pickbar", hidden: true }, this._pickText, this._pickGo,
       el("button", { onclick: () => this._choose(null) }, "Cancel"));
     this._messages = el("div", {},
@@ -288,32 +488,21 @@ class PyplejdBleLogPage extends HTMLElement {
           f.live = ev.target.checked;
           f.paused = f.live ? null : Date.now() / 1000;
           this._save();
-          if (f.live || this._view) { this._view = null; this._older = false; this._load(); }
+          if (f.live || this._view) { this._leaveView(); this._load(); }
         }),
         this._pausedText),
       el("div", { className: "card line" }, el("label", {}, "From", this._from), el("label", {}, "To", this._to),
-        el("button", { onclick: () => { f.from = f.to = this._from.value = this._to.value = ""; this._view = null; this._older = false; this._load(); this._count(); } }, "Clear")),
-      this._export, el("div", { className: "tools", style: "margin:10px 0 0" }, this._compareButton),
+        el("button", { onclick: () => { f.from = f.to = this._from.value = this._to.value = ""; this._leaveView(); this._load(); this._export.count(); } }, "Clear")),
+      this._export.node, el("div", { className: "tools", style: "margin:10px 0 0" }, this._compareButton),
       this._viewBar, this._pickBar, this._list, this._older_button);
 
-    this._range = el("select", { onchange: (ev) => { f.range = ev.target.value; this._save(); this._overview(); } },
-      ...RANGES.map(([value, label]) => el("option", { value }, label)));
-    this._range.value = f.range;
-    this._overList = el("div", { className: "card scroll" });
-    this._over = el("div", { hidden: true },
-      el("div", { className: "card line" }, el("label", {}, "Time", this._range),
-        el("button", { onclick: () => this._overview() }, "Refresh"),
-        el("label", {}, el("input", { type: "checkbox", checked: f.onlyUnclear,
-          onchange: (ev) => { f.onlyUnclear = ev.target.checked; this._save(); this._renderOverview(); } }),
-          "Only with something not understood"),
-        el("span", { className: "muted" }, "Received and sent messages. Tap a kind to see its devices.")),
-      this._overList);
-    this._compared = el("div", { hidden: true });
+    this._overview = new Overview(this);
+    this._comparison = new Comparison(this);
 
     this.shadowRoot.append(el("style", { textContent: CSS }), el("div", { className: "wrap" },
       el("header", {}, this._menu, el("h1", {}, "Plejd BLE log"), ...this._tabs,
         el("button", { className: "main", onclick: () => this._mark() }, "Mark now")),
-      this._status, this._messages, this._over, this._compared));
+      this._status, this._messages, this._overview.node, this._comparison.node));
     this._go("messages");
     this._save();
   }
@@ -321,74 +510,11 @@ class PyplejdBleLogPage extends HTMLElement {
   _go(screen) {
     this._screen = screen;
     this._messages.hidden = screen !== "messages";
-    this._over.hidden = screen !== "overview";
-    this._compared.hidden = screen !== "compare";
+    this._overview.node.hidden = screen !== "overview";
+    this._comparison.node.hidden = screen !== "compare";
     this._tabs.forEach((tab, i) => { tab.className = ["messages", "overview"][i] === screen ? "on" : ""; });
-    if (screen === "overview") this._overview();
+    if (screen === "overview") this._overview.load();
   }
-
-  // The start of the overview's time choice, or nothing for everything that is kept.
-  _since() {
-    const range = this._filters.range, now = new Date();
-    if (range === "hour") return new Date(now.getTime() - 3600000).toISOString();
-    if (range === "today") return new Date(now.getFullYear(), now.getMonth(), now.getDate()).toISOString();
-    return undefined;
-  }
-
-  async _overview() {
-    try {
-      this._kinds = (await this._ws("overview", { start: this._since() })).kinds;
-      this._status.textContent = "";
-      this._renderOverview();
-    } catch (err) { this._fail(err); }
-  }
-
-  _renderOverview() {
-    const when = (ts) => { const d = new Date(ts * 1000); return day(d) === day(new Date()) ? clock(d) : `${day(d).slice(5)} ${clock(d)}`; };
-    const num = (value) => el("td", { className: "n" }, String(value));
-    const head = el("tr", {}, ...["Message kind", "Count", "Different", "Not understood", "Devices", "Last seen"].map((label, i) =>
-      el("th", { className: i && i < 5 ? "n" : "" }, label)));
-    const rows = [head];
-    const only = this._filters.onlyUnclear;
-    const open_ = (x, kind) => !only || x.unclear > 0 || kind.unknown || kind.guess;
-    for (const kind of this._kinds.filter((k) => open_(k, k))) {
-      const open = this._expanded.has(kind.command);
-      rows.push(el("tr", { className: `kind tap${kind.unknown ? " unknown" : ""}`, onclick: () => {
-        if (open) this._expanded.delete(kind.command); else this._expanded.add(kind.command);
-        this._renderOverview();
-      } }, el("td", {}, this._tag(kind.command), kind.name,
-        kind.guess && !kind.name.includes("not confirmed") ? el("div", { className: "muted" }, "partly a guess") : null),
-        num(kind.count), num(kind.different), num(kind.unclear || "–"), num(kind.devices.length),
-        el("td", {}, when(kind.last))));
-      if (!open) continue;
-      for (const device of kind.devices.filter((d) => open_(d, kind))) {
-        const title = `${device.address}: ${device.name}`;
-        rows.push(el("tr", { className: "device" },
-          el("td", {}, title, el("div", { className: "tools", style: "margin:6px 0 0" },
-            el("button", { onclick: () => this._messagesOf(kind, device) }, "Messages"),
-            el("button", { disabled: device.different < 2, onclick: () => this._compareLatest(kind, device) }, "Compare"))),
-          num(device.count), num(device.different), num(device.unclear || "–"), el("td"), el("td", {}, when(device.last))));
-      }
-    }
-    this._overList.replaceChildren(rows.length > 1 ? el("table", {}, ...rows)
-      : el("div", { className: "muted" }, this._kinds.length ? "Everything in this time is understood." : "No messages in this time."));
-  }
-
-  _messagesOf(kind, device) {
-    this._choose(null);
-    this._go("messages");
-    this._show({ title: `${this._label(kind.command)} messages from`, text: `${device.address}: ${device.name}`,
-      addresses: [device.address], commands: [kind.command], start: this._since() });
-  }
-
-  async _compareLatest(kind, device) {
-    try {
-      const { items } = await this._ws("variants", { command: kind.command, address: device.address, start: this._since() });
-      this._compare(items, "overview");
-    } catch (err) { this._fail(err); }
-  }
-
-  _label(command) { return tag(command)[0]; }
 
   // Picking messages for a comparison: null ends it.
   _choose(chosen) {
@@ -406,54 +532,6 @@ class PyplejdBleLogPage extends HTMLElement {
     this._pickGo.disabled = count < 2;
   }
 
-  // The chosen messages one under the other, byte under byte, oldest first.
-  _compare(items, from) {
-    const lines = [...items].sort((a, b) => a.ts - b.ts || a.id - b.id);
-    const bytes = lines.map((item) => item.hex.match(/../g) || []);
-    const width = Math.max(0, ...bytes.map((b) => b.length));
-    const columns = [...Array(width).keys()];
-    const changed = columns.map((i) => new Set(bytes.map((b) => b[i])).size > 1);
-    const odd = columns.map((i) => lines.some((x) => x.unclear?.includes(i)));
-    const mark = (item, i) => item.unclear?.includes(i) ? "unclear" : item.guess?.includes(i) ? "guess" : "";
-    const alike = (of) => new Set(lines.map(of)).size < 2;
-    const mixed = [
-      alike((x) => x.kind === "state") ? null : "state check answers are laid out differently from other messages",
-      alike((x) => x.command) ? null : "they are of different message kinds",
-      alike((x) => x.hex.slice(0, 2)) ? null : "they are from different addresses",
-    ].filter(Boolean);
-    const stamp = (ts) => { const d = new Date(ts * 1000); return `${clock(d)}.${Math.floor((ts % 1) * 10)}`; };
-    const several = new Set(lines.map((x) => day(new Date(x.ts * 1000)))).size > 1;
-    const time = (ts) => (several ? `${day(new Date(ts * 1000)).slice(5)} ` : "") + stamp(ts);
-    const table = el("table", { className: "bytes" },
-      el("tr", {}, el("th", {}, "Byte"), ...columns.map((i) => el("th", { className: odd[i] ? "unclear" : "" }, String(i + 1)))),
-      ...lines.map((item, n) => el("tr", { className: "line-of" }, el("td", {}, time(item.ts)),
-        ...columns.map((i) => el("td", { className: n && bytes[n][i] !== bytes[n - 1][i] ? "diff" : "" },
-          el("span", { className: mark(item, i) }, bytes[n][i] ?? ""))))),
-      el("tr", { className: "marks" }, el("td", {}, "changed"), ...columns.map((i) => el("td", {}, changed[i] ? "^^" : ""))));
-    // what the bytes are, going by the longest message
-    const longest = lines[bytes.findIndex((b) => b.length === width)];
-    let at = 0;
-    const meanings = (longest?.fields || []).map(([hex, meaning]) => {
-      const first = at + 1;
-      at += hex.split(" ").length;
-      const unsure = odd.slice(first - 1, at).some(Boolean) && !meaning.startsWith("meaning not known");
-      return el("div", {}, `${at > first ? `Bytes ${first}–${at}` : `Byte ${first}`}: ${meaning.replace(/: value .*/, "")}`
-        + (unsure ? " (not understood)" : ""));
-    });
-    const count = changed.filter(Boolean).length;
-    this._compared.replaceChildren(...[
-      el("div", { className: "card line" }, el("button", { className: "main", onclick: () => this._go(from) }, "Back"),
-        el("span", {}, `${lines.length} messages, oldest first. ${count} of ${width} bytes change. `
-          + "Yellow: differs from the line above. Orange line: not understood.")),
-      mixed.length ? el("div", { className: "card error" }, `Take care: ${mixed.join("; ")}.`) : null,
-      el("div", { className: "card scroll" }, table),
-      el("div", { className: "card" }, el("b", {}, "What each line says"),
-        ...lines.map((item) => el("div", {}, `${time(item.ts)}  ${item.text}`))),
-      el("div", { className: "card" }, el("b", {}, "What the bytes are"), ...meanings),
-    ].filter(Boolean));
-    this._go("compare");
-  }
-
   async _seen() {
     try {
       this._seenLists = await this._ws("seen");
@@ -464,23 +542,28 @@ class PyplejdBleLogPage extends HTMLElement {
   // Shows the time around a note, or with null the filtered list again.
   _show(view) {
     this._view = view;
-    this._export.hidden = Boolean(view?.commands); // an export goes by time, not by device
+    this._export.node.hidden = Boolean(view?.commands); // an export goes by time, not by device
     this._more = this._searched = null;
     this._open = null;
     this._older = false;
     this._items = [];
     this._load();
-    this._count();
+    this._export.count();
     if (view) this._viewBar.scrollIntoView({ block: "nearest" });
   }
 
-  _reload() {
+  // Back to the filtered list from a note's or a device's view (the Export box shows again).
+  _leaveView() {
     this._view = null;
-    this._export.hidden = false;
-    this._open = null;
+    this._export.node.hidden = false;
     this._older = false;
+  }
+
+  _reload() {
+    this._leaveView();
+    this._open = null;
     this._load();
-    this._count();
+    this._export.count();
   }
 
   _addressGroups() {
@@ -656,11 +739,11 @@ class PyplejdBleLogPage extends HTMLElement {
       const f = this._filters;
       f.from = this._from.value = localInput(Math.floor(item.ts - seconds));
       f.to = this._to.value = localInput(Math.floor(item.ts + seconds));
-      this._export.open = true;
+      this._export.node.open = true;
       this._older = false;
       this._load();
-      this._count();
-      this._export.scrollIntoView({ block: "nearest" });
+      this._export.count();
+      this._export.node.scrollIntoView({ block: "nearest" });
     };
     if (item.kind === "note") {
       const show = (title, before, after) => () => this._show(
@@ -692,57 +775,9 @@ class PyplejdBleLogPage extends HTMLElement {
       await this._ws("note", { ts, text: text.trim() || "Mark" });
       if (this._screen !== "messages") return; // the note is kept, and shows in the list
       if (!this._filters.kinds.includes("note")) return;
-      this._view = null;
+      if (this._view) this._leaveView();
       if (!this._filters.live) this._filters.paused = ts + 0.001; // a paused list moves up to the note, not past it
       this._load();
-    } catch (err) { this._fail(err); }
-  }
-
-  _exportQuery() {
-    const q = this._query();
-    return this._all.checked ? { start: q.start, end: q.end } : q;
-  }
-
-  async _count() {
-    if (!this._export.open) return;
-    this._counted.textContent = "Counting…";
-    this._exportBox.replaceChildren();
-    try {
-      const result = await this._ws("export", { ...this._exportQuery(), count_only: true });
-      this._counted.textContent = result.cut ? `More than ${result.count} lines: narrow the time window` : `${result.count} lines`;
-    } catch (err) { this._counted.textContent = err?.message || String(err); }
-  }
-
-  async _text() {
-    const result = await this._ws("export", this._exportQuery());
-    this._counted.textContent = result.cut ? `First ${result.count} lines only` : `${result.count} lines`;
-    return result.text;
-  }
-
-  async _download() {
-    try {
-      const url = URL.createObjectURL(new Blob([await this._text()], { type: "text/plain" }));
-      const now = new Date();
-      const link = el("a", { href: url, download: `plejd_ble_${day(now)}_${clock(now).replaceAll(":", "")}.txt` });
-      this.shadowRoot.append(link);
-      link.click();
-      link.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 60000);
-    } catch (err) { this._fail(err); }
-  }
-
-  // For where a download does not work (some apps): the clipboard, or a box to copy from by hand.
-  async _copy() {
-    try {
-      const text = await this._text();
-      try {
-        await navigator.clipboard.writeText(text);
-        this._counted.textContent += ", copied";
-      } catch {
-        const box = el("textarea", { value: text, readOnly: true });
-        this._exportBox.replaceChildren(el("p", {}, "Select all in the box and copy:"), box);
-        box.select();
-      }
     } catch (err) { this._fail(err); }
   }
 }

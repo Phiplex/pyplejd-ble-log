@@ -12,8 +12,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import config_validation as cv
 from homeassistant.util import dt as dt_util
 
-from . import book as books
-from . import words
+from . import plejd_words as words
 from .const import DOMAIN
 from .store import Row, Store, Stored
 
@@ -51,7 +50,7 @@ class _Reader:
 
     def __init__(self, hass: HomeAssistant, msg: dict[str, Any]) -> None:
         self.store: Store = hass.data[DOMAIN]
-        self.book = books.address_book(hass, books.entity_names(hass))
+        self.book = words.address_book(hass, words.entity_names(hass))
         self.select = {
             "start": _time(msg.get("start")),
             "end": _time(msg.get("end")),
@@ -76,7 +75,7 @@ class _Reader:
         return not self.search or self.search in f"{text} {row.hex}".lower()
 
 
-def _listed(book: books.AddressBook, address: int) -> tuple[str, str]:
+def _listed(book: words.AddressBook, address: int) -> tuple[str, str]:
     """Group and name of an address, for the list to pick from."""
     group, name = book.lookup(address)
     if group == "other":
@@ -220,7 +219,7 @@ def _overview(reader: _Reader) -> dict[str, Any]:
     devices: dict[int, list[dict[str, Any]]] = {}
     for command, address, *rest in parts:
         # sensor data comes from the sensor, not from the lamps that listen to its address
-        name = reader.book.sensor(address) if command == 0x0420 else _listed(reader.book, address)[1]
+        name = reader.book.sensor(address) if command == words.CMD_SENSOR else _listed(reader.book, address)[1]
         devices.setdefault(command, []).append({"address": address, "name": name, **figures(*rest),
                                             "unclear": len(unclear.get((command, address), ()))})
     kinds = [

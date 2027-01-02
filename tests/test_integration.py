@@ -8,7 +8,8 @@ from pathlib import Path
 from homeassistant.core import State
 from pytest_homeassistant_custom_component.common import MockConfigEntry, mock_restore_cache
 
-from custom_components.pyplejd_ble_log import book, capture, words
+from custom_components.pyplejd_ble_log import capture
+from custom_components.pyplejd_ble_log import plejd_words as words
 from custom_components.pyplejd_ble_log.const import CONF_DAYS, CONF_DEBUG, CONF_LOGGING, DB_NAME, DOMAIN
 from custom_components.pyplejd_ble_log.store import Row, Store
 
@@ -153,7 +154,7 @@ def test_old_rows_are_pruned(tmp_path):
 
 def test_unreadable_lines_are_kept_as_text():
     assert capture.rows(1.0, "Write: (oops)", False)[0].kind == "debug"
-    assert words.describe(book.AddressBook({}), "rx", bytes.fromhex("000110002b")).startswith("Fault flags, everyone")
+    assert words.describe(words.AddressBook({}), "rx", bytes.fromhex("000110002b")).startswith("Fault flags, everyone")
 
 
 async def test_scenes_and_their_reports(hass, hass_ws_client):
@@ -174,7 +175,7 @@ async def test_scenes_and_their_reports(hass, hass_ws_client):
 
 
 def test_devices_without_outputs_are_named():
-    site = book.AddressBook({"b:I:0": "Table button 1 · Kitchen"})
+    site = words.AddressBook({"b:I:0": "Table button 1 · Kitchen"})
     site.add({"devices": [], "deviceAddress": {"a": 196, "b": 199, "c": 7},
               "plejdDevices": [{"deviceId": "a", "firmware": {"notes": "WPH-01-LC"}}],
               "gateways": [{"deviceId": "c"}]})
@@ -186,7 +187,7 @@ def test_devices_without_outputs_are_named():
 
 
 def test_schedules_are_told_from_scenes():
-    site = book.AddressBook({})
+    site = words.AddressBook({})
     site.add({"devices": [], "sceneIndex": {"a": 3, "b": 34},
               "scenes": [{"sceneId": "a", "title": "Mine", "settings": '{"SceneType":"CreatedByUser"}'},
                          {"sceneId": "b", "title": "Auto", "settings": '{"SceneType":"TimeEventScene"}'}]})

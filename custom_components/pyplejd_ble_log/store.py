@@ -88,6 +88,7 @@ class Store:
             )
             db.execute("CREATE INDEX IF NOT EXISTS log_ts ON log (ts)")
             db.execute("CREATE INDEX IF NOT EXISTS log_address ON log (address, ts)")
+            db.execute("CREATE INDEX IF NOT EXISTS log_command ON log (command)")  # the page's lists of kinds
         self._thread = threading.Thread(target=self._write, name="pyplejd_ble_log", daemon=True)
         self._thread.start()
 
@@ -102,6 +103,8 @@ class Store:
 
     def flush(self) -> None:
         """Wait until everything added so far is on disk."""
+        if self._thread is None:
+            return  # stopped (Home Assistant shutting down): nothing more is written, so don't wait for it
         done = threading.Event()
         self._queue.put(done)
         done.wait(timeout=30)

@@ -12,6 +12,7 @@ import re
 import time
 from collections.abc import Callable
 
+from .plejd_words import CMD_BUTTON
 from .store import Row
 
 SOURCE = "pyplejd.ble"
@@ -28,7 +29,7 @@ def about(data: bytes) -> tuple[int | None, int | None]:
     if len(data) < 5:
         return None, None
     command = int.from_bytes(data[3:5], "big")
-    return (data[5] if command == 0x0016 and len(data) > 5 else data[0]), command
+    return (data[5] if command == CMD_BUTTON and len(data) > 5 else data[0]), command
 
 
 def message_row(ts: float, kind: str, data: bytes) -> Row:

@@ -56,7 +56,16 @@ file size, "only unknown" and extra addresses are gone: everything is kept, and 
 
 ## Words and their certainty
 
-The explanations are copied from [hass-plejd-panel](https://github.com/Phiplex/hass-plejd-panel). Names marked
-"from another project, not confirmed" come from [8408323/ha-plejd](https://github.com/8408323/ha-plejd).
+What the messages mean is in `plejd_words.py`. The identical file is used by
+[hass-plejd-panel](https://github.com/Phiplex/hass-plejd-panel), so both explain a message the same way: change it
+here first, raise its `SHARED_VERSION`, then copy it unchanged to the panel. The tests of both repos check that the
+file is the agreed copy. Most of what is known comes from pyplejd. Names marked "from another project, not confirmed"
+come from [8408323/ha-plejd](https://github.com/8408323/ha-plejd).
+
+## Version 3.0.0
+
+The code is tidied without changing what the page shows or stores. Fixed: leaving a device's messages (from the
+overview) with **Live**, **Clear** or **Mark now** left the **Export** box hidden. "MAC address" keeps its capitals.
+The lists of message kinds are quicker on a large database.
 
 Tests: `pip install -r requirements_test.txt && pytest`
