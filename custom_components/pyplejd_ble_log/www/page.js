@@ -100,6 +100,8 @@ td.diff{background:#ffd54f;color:#000;font-weight:700;border-radius:4px}
   tr.device td:first-child{padding-left:8px}}
 .tools{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 8px}
 .muted{color:var(--secondary-text-color,#666)}
+.card.aside{opacity:.45}
+.asideNote{margin-top:10px;font-weight:500}
 .error{color:var(--error-color,#c62828)}
 textarea{width:100%;height:160px;font:12px ui-monospace,Menlo,monospace}
 `;
@@ -504,8 +506,10 @@ class PyplejdBleLogPage extends HTMLElement {
     this._pickGo = el("button", { className: "main", onclick: () => this._comparison.show([...this._chosen.values()], "messages") }, "Show");
     this._pickBar = el("div", { className: "card line pickbar", hidden: true }, this._pickText, this._pickGo,
       el("button", { onclick: () => this._choose(null) }, "Cancel"));
-    this._messages = el("div", {},
-      el("div", { className: "card line" },
+    // While a view is open the filters are set aside: shown greyed out, and they can't be changed until Back.
+    this._asideNote = el("div", { className: "asideNote", hidden: true }, "Set aside while this view is open: tap Back to use them.");
+    this._messages = el("div", {}, this._asideNote,
+      el("div", { className: "card line filters" },
         ...KINDS.map(([kind, label, , color]) => {
           const node = check(label, f.kinds.includes(kind), change((t) => {
             f.kinds = t.checked ? [...f.kinds, kind] : f.kinds.filter((k) => k !== kind);
@@ -514,7 +518,7 @@ class PyplejdBleLogPage extends HTMLElement {
           node.firstChild.style.setProperty("--c", color);
           return node;
         })),
-      el("div", { className: "card line" }, ...this._picks.map((p) => p.node),
+      el("div", { className: "card line filters" }, ...this._picks.map((p) => p.node),
         el("input", { type: "search", placeholder: "Search words or hex", value: f.search,
           onchange: change((t) => { f.search = t.value; }) }),
         check("Only unknown", f.unknown, change((t) => { f.unknown = t.checked; })),
@@ -528,7 +532,7 @@ class PyplejdBleLogPage extends HTMLElement {
         }),
         this._pausedText,
         el("button", { onclick: () => this._reset() }, "Reset filters")),
-      el("div", { className: "card line" }, el("label", {}, "From", this._from), el("label", {}, "To", this._to),
+      el("div", { className: "card line filters" }, el("label", {}, "From", this._from), el("label", {}, "To", this._to),
         el("button", { onclick: () => { f.from = f.to = this._from.value = this._to.value = ""; this._leaveView(); this._load(); this._export.count(); } }, "Clear")),
       this._export.node, el("div", { className: "tools", style: "margin:10px 0 0" }, this._compareButton),
       this._viewBar, this._pickBar, this._list, this._older_button);
@@ -684,6 +688,12 @@ class PyplejdBleLogPage extends HTMLElement {
     const request = ++this._request, view = this._view;
     this._save();
     this._viewBar.hidden = !view;
+    this._asideNote.hidden = !view;
+    for (const card of this._messages.querySelectorAll(".card.filters")) {
+      card.classList.toggle("aside", Boolean(view));
+      card.inert = Boolean(view); // no taps, no typing
+    }
+    if (view) for (const p of this._picks) p.node.open = false;
     const oldestFirst = view && !view.commands;
     this._spanLine.hidden = !view || Boolean(view.commands);
     if (view && !view.commands) {

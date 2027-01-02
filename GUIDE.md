@@ -1,6 +1,6 @@
 # Plejd BLE log: guide
 
-How the **Plejd BLE** page works, as of version 3.2.0. Examples with names and numbers come from one Plejd installation; yours will differ.
+How the **Plejd BLE** page works, as of version 3.2.1. Examples with names and numbers come from one Plejd installation; yours will differ.
 
 ## 1. What it is
 
@@ -27,7 +27,7 @@ Think of each row passing through a series of sieves. **A row is shown only if i
 
 Your own notes are not hidden by sieves 2 to 5.
 
-The one exception is a **time view** (see "Looking at a moment" below), which sets your filters aside for a while.
+The exceptions are a **time view** (see "Looking at a moment" below) and a device's messages opened from the Overview. They set your filters aside for a while: the filters are shown greyed out and can't be changed until you tap **Back**.
 
 ### Each control
 
@@ -94,7 +94,7 @@ In a time view:
 - Tap a message for its byte drawing.
 - **Export** saves this time. With "Everything in the window" ticked, it includes all rows of that time, repeats too.
 - Tap a message, then **Note here**, to write down what it means or what caused it.
-- Changing any filter also leaves the time view.
+- The filters above are greyed out and can't be changed. **Back** is the way out.
 
 ## 3. Overview
 
@@ -370,6 +370,7 @@ state check answers, for days.
 | 2.6.0 | Overview of message kinds; compare messages byte by byte |
 | 2.7.0 | Bytes that are not understood are marked and counted |
 | 3.0.0 | Same page, tidier code; message explanations shared with the Plejd panel; Export box fix |
+| 3.2.1 | Filters greyed out while a view is open |
 | 3.2.0 | Reset filters |
 | 3.1.0 | Note here, Edit note, "Note now" (was Mark now), time views that widen and narrow, opening from the Plejd panel |
 

@@ -68,6 +68,11 @@ here first, raise its `SHARED_VERSION`, then copy it unchanged to the panel. The
 file is the agreed copy. Most of what is known comes from pyplejd. Names marked "from another project, not confirmed"
 come from [8408323/ha-plejd](https://github.com/8408323/ha-plejd).
 
+## Version 3.2.1
+
+While a time view or a device's messages are shown, the filters are greyed out and can't be changed; **Back**
+returns to them. Before, touching a filter left the view without saying so.
+
 ## Version 3.2.0
 
 **Reset filters** puts the message list's filters back to how a new install starts.
